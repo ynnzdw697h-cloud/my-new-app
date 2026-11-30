@@ -21,7 +21,7 @@ export default function Clock() {
   }, []);
 
   return (
-    <time aria-label={`השעה ${time}`} className="text-lg font-semibold tabular-nums text-text-primary flex-shrink-0" dir="ltr" style={{ fontFamily: 'Inter, sans-serif' }}>
+    <time aria-label={`השעה ${time}`} className="text-xl font-semibold tabular-nums text-text-primary flex-shrink-0" dir="ltr">
       {time}
     </time>
   );

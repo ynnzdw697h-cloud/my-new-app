@@ -196,7 +196,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
     <button
       onClick={() => setStationOpen(true)}
       aria-label={`${user}, ${st.name}. החלפת פס`}
-      className="flex items-center gap-2 max-[399px]:gap-1.5 rounded-2xl px-3 max-[399px]:px-2 min-h-[48px] transition-colors duration-150 active:bg-white/10"
+      className="flex items-center gap-2 max-[429px]:gap-1.5 rounded-2xl px-3 max-[429px]:px-2 min-h-[48px] transition-colors duration-150 active:bg-white/10"
       style={{ background: st.color + '18', border: `1px solid ${st.color}35` }}
     >
       <div style={{ width: 8, height: 8, borderRadius: '50%', background: st.color, flexShrink: 0 }} />
@@ -351,7 +351,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
 
       {/* ── Top header ── */}
       <header
-        className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5 max-[399px]:px-3"
+        className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5 max-[429px]:px-3"
         style={{
           height: 'calc(64px + env(safe-area-inset-top, 0px))',
           paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -367,7 +367,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
             {PAGE_TITLES[view]}
           </span>
         </div>
-        <div className="flex items-center gap-2 max-[399px]:gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-2 max-[429px]:gap-1.5 flex-shrink-0">
           {searchButton}
           {userChip}
         </div>
