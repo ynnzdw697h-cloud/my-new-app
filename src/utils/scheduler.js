@@ -1,6 +1,6 @@
 // Weekly schedule logic: which cook may take which slot, auto-assign, and warnings.
 // Pure functions, no Firestore. Used by the board for highlighting, manual placement and auto-fill.
-import { SCHEDULE_SHIFTS, SCHEDULE_STATIONS, SCHEDULE_STATION_INFO, OPTIONAL_STATIONS, slotKey, parseSlotKey, shiftKey, AVAIL } from '../data/schedule';
+import { SCHEDULE_SHIFTS, SCHEDULE_STATIONS, SCHEDULE_STATION_INFO, OPTIONAL_STATIONS, STATION_STARTS, slotKey, parseSlotKey, shiftKey, slotStart, fmtTime, AVAIL, DAY_LETTERS } from '../data/schedule';
 
 export const SENIOR_LEVEL = 7;
 
@@ -21,6 +21,41 @@ export function allSlots(template) {
 // assignments: { [slotKey]: { chefId, auto?, reason? } }
 export function countFor(assignments, chefId) {
   return Object.values(assignments).filter(a => a?.chefId === chefId).length;
+}
+
+// ── Rules read from the free-text notes ──
+// { chefId, type, days: [] = every day, shifts: [] = both, time: 'HH:MM', station }
+export function rulesFor(rules, chefId, slot, type) {
+  return (rules || []).filter(r => r.chefId === chefId && r.type === type
+    && (!r.days?.length || r.days.includes(slot.day))
+    && (!r.shifts?.length || r.shifts.includes(slot.shift)));
+}
+// The later time the cook can arrive at this slot, or null when they are on time
+export function lateArrival(chefId, slot, rules, times) {
+  const start = slotStart(times, slot.day, slot.shift, slot.station);
+  const late = rulesFor(rules, chefId, slot, 'arrive').map(r => r.time).filter(t => t > start).sort();
+  return late.length ? late[late.length - 1] : null;
+}
+const leaveAt = (chefId, slot, rules) => rulesFor(rules, chefId, slot, 'leave').map(r => r.time).sort()[0] || null;
+
+/**
+ * The assignment with arrival time / finishing note taken from the rules.
+ * What a manager typed (time, note, manualTime, manualNote) is never replaced.
+ */
+export function withNoteDetails(a, slot, rules, times) {
+  const next = { ...a };
+  if (next.timeFromNote) { delete next.time; delete next.timeFromNote; }
+  if (next.noteFromNote) { delete next.note; delete next.noteFromNote; }
+  const late = lateArrival(a.chefId, slot, rules, times);
+  if (late && !next.time && !next.manualTime) { next.time = late; next.timeFromNote = true; }
+  const leave = leaveAt(a.chefId, slot, rules);
+  if (leave && !next.note && !next.manualNote) { next.note = `מסיים ב-${fmtTime(leave)}`; next.noteFromNote = true; }
+  return next;
+}
+export function applyRules(assignments, slots, rules, times) {
+  const out = { ...assignments };
+  for (const slot of slots) if (out[slot.key]) out[slot.key] = withNoteDetails(out[slot.key], slot, rules, times);
+  return out;
 }
 
 function cookShifts(assignments, chefId, ignoreKey) {
@@ -44,6 +79,10 @@ export function blockReason(chefId, slot, ctx, ignoreKey = slot.key) {
   const avail = ctx.availability[chefId];
   if (!avail) return 'לא הגיש משמרות';
   if (!(avail.shifts?.[shiftKey(slot.day, slot.shift)] > 0)) return 'סימן שלא יכול';
+  if (rulesFor(ctx.rules, chefId, slot, 'block').length) return 'לפי ההערה: לא יכול';
+  // A station with its own arrival time (evening checker) cannot start later
+  const late = STATION_STARTS[`${slot.shift}-${slot.station}`] && lateArrival(chefId, slot, ctx.rules, ctx.times);
+  if (late) return `לפי ההערה: מגיע רק ב-${fmtTime(late)}`;
   const mine = cookShifts(ctx.assignments, chefId, ignoreKey);
   if (mine.has(shiftKey(slot.day, slot.shift))) return 'כבר משובץ במשמרת הזו';
   const max = Number(profile.max ?? 6);
@@ -57,19 +96,26 @@ export function availabilityOf(chefId, slot, ctx) {
 
 const isWeekend = day => day >= 5;
 
-// Score of a cook for a slot (higher = better). boosts: { chefId: { station: number } } from the AI note reading.
-function score(chefId, slot, ctx, boosts) {
+// Score of a cook for a slot (higher = better).
+function score(chefId, slot, ctx) {
   const p = ctx.profiles[chefId];
   const count = countFor(ctx.assignments, chefId);
   let s = p.ratings[slot.station];
   if (availabilityOf(chefId, slot, ctx) === AVAIL.PREFER) s += 3;
   if (count < Number(p.min || 0)) s += 2;
   s -= count * 1.5;
+  // How many shifts the cook asked for this week
+  const wanted = Number(ctx.availability[chefId]?.wanted || 0);
+  if (wanted) s += count < wanted ? 2 : -5;
+  const has = type => rulesFor(ctx.rules, chefId, slot, type);
+  if (has('prefer').length) s += 3;
+  if (has('avoid').length) s -= 3;
+  if (has('station').some(r => r.station === slot.station)) s += 3;
+  if (has('avoid_station').some(r => r.station === slot.station)) s -= 3;
   if (isWeekend(slot.day)) {
     const weekends = Object.entries(ctx.assignments).filter(([k, a]) => a?.chefId === chefId && isWeekend(parseSlotKey(k).day)).length;
     s -= weekends * 1.5;
   }
-  s += Number(boosts?.[chefId]?.[slot.station] || 0);
   return s;
 }
 
@@ -78,6 +124,8 @@ function reasonFor(chefId, slot, ctx) {
   const parts = [`רמה ${p.ratings[slot.station]}`];
   if (availabilityOf(chefId, slot, ctx) === AVAIL.PREFER) parts.push('ביקש להעדיף');
   parts.push(`${countFor(ctx.assignments, chefId)}/${p.max ?? 6} משמרות`);
+  const late = lateArrival(chefId, slot, ctx.rules, ctx.times);
+  if (late) parts.push(`לפי ההערה מגיע ב-${fmtTime(late)}`);
   return parts.join(' · ');
 }
 
@@ -85,9 +133,9 @@ function reasonFor(chefId, slot, ctx) {
  * Fill empty slots. Existing assignments (manual or earlier) are kept as they are.
  * Returns { assignments, filled: number, unfilled: slot[] }.
  */
-export function autoAssign({ template, assignments, profiles, availability, boosts = {} }) {
+export function autoAssign({ template, assignments, profiles, availability, rules = [], times = {} }) {
   const result = { ...assignments };
-  const ctx = { profiles, availability, assignments: result };
+  const ctx = { profiles, availability, assignments: result, rules, times };
   const chefIds = Object.keys(profiles);
   let empty = allSlots(template).filter(s => !result[s.key]);
   const unfilled = [];
@@ -100,10 +148,13 @@ export function autoAssign({ template, assignments, profiles, availability, boos
     const slot = empty.shift();
     const list = candidates(slot);
     if (!list.length) { unfilled.push(slot); continue; }
-    list.sort((a, b) => score(b, slot, ctx, boosts) - score(a, slot, ctx, boosts) || a.localeCompare(b));
+    // Cooks who can arrive on time come first
+    const late = id => (lateArrival(id, slot, rules, times) ? 1 : 0);
+    list.sort((a, b) => late(a) - late(b) || score(b, slot, ctx) - score(a, slot, ctx) || a.localeCompare(b));
     const chefId = list[0];
     result[slot.key] = { chefId, auto: true, reason: '' };
     result[slot.key].reason = reasonFor(chefId, slot, ctx);
+    result[slot.key] = withNoteDetails(result[slot.key], slot, rules, times);
     filled++;
   }
   return { assignments: result, filled, unfilled };
@@ -112,11 +163,11 @@ export function autoAssign({ template, assignments, profiles, availability, boos
 /**
  * Warnings for the current board (manual or auto). Each: { level: 'error'|'warn', text, key? }
  */
-export function scheduleWarnings({ template, assignments, profiles, availability, chefName = id => id }) {
+export function scheduleWarnings({ template, assignments, profiles, availability, rules = [], times = {}, chefName = id => id }) {
   const out = [];
   const slots = allSlots(template);
-  const ctx = { profiles, availability, assignments };
-  const label = (d, shift) => `יום ${['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'][d]} ${SCHEDULE_SHIFTS.find(s => s.id === shift).name}`;
+  const ctx = { profiles, availability, assignments, rules, times };
+  const label = (d, shift) => `יום ${DAY_LETTERS[d]} ${SCHEDULE_SHIFTS.find(s => s.id === shift).name}`;
 
   for (const slot of slots) {
     const a = assignments[slot.key];
@@ -135,6 +186,25 @@ export function scheduleWarnings({ template, assignments, profiles, availability
         return p && (p.senior || p.ratings?.[s.station] >= SENIOR_LEVEL);
       });
       if (!hasSenior) out.push({ level: 'warn', text: `${label(d, shift)}: אין טבח בכיר (רמה ${SENIOR_LEVEL}+)` });
+    }
+  }
+  // A station where everyone arrives late: the same station of the earlier shift has to stay longer
+  for (let d = 0; d < 7; d++) {
+    for (const { id: shift, short } of SCHEDULE_SHIFTS) {
+      for (const station of SCHEDULE_STATIONS) {
+        if (OPTIONAL_STATIONS.includes(station)) continue;
+        const here = slots.filter(s => s.day === d && s.shift === shift && s.station === station && assignments[s.key]);
+        const start = slotStart(times, d, shift, station);
+        if (!here.length || !here.every(s => assignments[s.key].time > start)) continue;
+        const at = here.map(s => assignments[s.key].time).sort()[0];
+        const name = SCHEDULE_STATION_INFO[station].name;
+        let text = `יום ${DAY_LETTERS[d]}: טבח ${name} ${short} מגיע ב-${fmtTime(at)}.`;
+        if (shift === 'evening') {
+          const covered = slots.some(s => s.day === d && s.shift === 'morning' && s.station === station && assignments[s.key]);
+          text += covered ? ` ${name} בוקר ימשוך קצת יותר.` : ' ואין מי שימשוך מהבוקר.';
+        }
+        out.push({ level: 'warn', text });
+      }
     }
   }
   // Minimum shifts asked by the manager

@@ -3,7 +3,8 @@
     "api/timer-ring.js": {
       "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "timer-ring", "maxDeliveries": 3, "retryAfterSeconds": 15 }]
     },
-    "api/agent.js": { "maxDuration": 60 }
+    "api/agent.js": { "maxDuration": 60 },
+    "api/schedule-notes.js": { "maxDuration": 60 }
   },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }

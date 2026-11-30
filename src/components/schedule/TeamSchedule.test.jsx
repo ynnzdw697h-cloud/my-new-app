@@ -45,3 +45,9 @@ test('evening checker arrives at 12:00 unless the cook has an own time', () => {
   expect(screen.getByText('12:00')).toBeInTheDocument();
   expect(screen.getByText('13:00')).toBeInTheDocument();
 });
+
+test('shows the note of a day', () => {
+  mockStore[`schedule_published_${WEEK}`] = { slots: {}, dayNotes: { 2: 'אירוע ראמן' } };
+  render(<WeekView week={WEEK} me="ofek" />);
+  expect(screen.getByText('אירוע ראמן')).toBeInTheDocument();
+});
