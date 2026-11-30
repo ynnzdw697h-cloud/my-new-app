@@ -1,7 +1,7 @@
 import { useBackClose } from '../hooks/useBackClose';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Timer, Fish, ShoppingCart, LogOut, NotebookText, Megaphone, CalendarRange, CalendarCheck, CalendarClock } from 'lucide-react';
+import { AlarmClock, Timer, Fish, ShoppingCart, LogOut, NotebookText, Megaphone, CalendarRange, CalendarCheck, CalendarClock } from 'lucide-react';
 import { STATIONS } from '../data/stations';
 
 /* ── Role → navigation profile mapping ── */
@@ -17,6 +17,7 @@ export function navForProfile(role) {
         { id: 'supplier',  label: 'ספקים',   Icon: TruckIcon },
       ],
       more: [
+        { id: 'timers',        label: 'טיימר',               Icon: AlarmClock },
         { id: 'team_schedule', label: 'סידור עבודה',         Icon: CalendarClock },
         { id: 'schedule',      label: 'בניית סידור',         Icon: CalendarRange },
         { id: 'shift_submit',  label: 'הגשת משמרות',         Icon: CalendarCheck },
@@ -51,6 +52,7 @@ export function navForProfile(role) {
       { id: 'shift',     label: 'חוסרים',  Icon: NoteIcon },
     ],
     more: [
+      { id: 'timers',        label: 'טיימר',                Icon: AlarmClock },
       { id: 'team_schedule', label: 'סידור עבודה',          Icon: CalendarClock },
       { id: 'shift_submit',  label: 'הגשת משמרות',          Icon: CalendarCheck },
       { id: 'shift_log',     label: 'יומן משמרת',           Icon: NotebookText },
@@ -106,8 +108,8 @@ export default function BottomNav({ currentView, onNavigate, station, onLogout, 
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="fixed bottom-24 inset-x-4 z-50 rounded-3xl overflow-hidden"
-            style={{ background: '#1a1a23', border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 -8px 40px rgba(0,0,0,0.6)' }}
+            className="fixed bottom-24 inset-x-4 z-50 rounded-3xl overflow-y-auto overscroll-contain"
+            style={{ maxHeight: 'calc(100dvh - 112px - env(safe-area-inset-top, 0px))', background: '#1a1a23', border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 -8px 40px rgba(0,0,0,0.6)' }}
           >
             <div className="p-2">
               {moreNav.map(item => (

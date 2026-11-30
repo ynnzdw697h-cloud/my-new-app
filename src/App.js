@@ -10,6 +10,8 @@ import { DEFAULT_TENANT_ID } from './data/tenants';
 import LoginFlow from './components/LoginFlow';
 import BottomNav from './components/BottomNav';
 import Clock from './components/Clock';
+import Timers from './components/Timers';
+import TimerAlerts from './components/TimerAlerts';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
 import PrepChecklist, { dueInfo, minutesNow } from './components/PrepChecklist';
@@ -56,6 +58,7 @@ const PAGE_TITLES = {
   schedule:       'בניית סידור',
   team_schedule:  'סידור עבודה',
   shift_submit:   'הגשת משמרות',
+  timers:         'טיימר',
 };
 
 // ── Responsive breakpoint hook ──
@@ -313,6 +316,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
         {view === 'shift_log'      && <ShiftLog user={user} />}
         {view === 'announcements'  && <Announcements user={user} />}
         {view === 'proteins'       && <ProteinCount />}
+        {view === 'timers'         && role !== 'checker' && <Timers color={st.color} />}
         {view === 'supplier'       && <SupplierOrder />}
         {view === 'schedule'       && role === 'admin' && <ScheduleAdmin />}
         {view === 'shift_submit'   && role !== 'checker' && <ShiftSubmit user={user} />}
@@ -353,6 +357,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
             <span className="text-h3 text-text-primary">{PAGE_TITLES[view]}</span>
             <div className="mr-auto flex items-center gap-2"><Clock />{searchButton}{userChip}</div>
           </header>
+          <TimerAlerts className="flex-shrink-0" />
           <main className="flex-1 overflow-y-auto">
             {contentArea}
           </main>
@@ -397,6 +402,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
 
       {/* ── Main content ── */}
       <main className="flex-1" style={{ paddingTop: 'calc(64px + env(safe-area-inset-top, 0px))', paddingBottom: '96px' }}>
+        <TimerAlerts className="sticky z-30" style={{ top: 'calc(64px + env(safe-area-inset-top, 0px))', background: 'var(--bg)' }} />
         {contentArea}
       </main>
 

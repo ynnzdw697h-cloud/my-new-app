@@ -1,4 +1,4 @@
-import { Home, ClipboardList, BookOpen, CalendarDays, CalendarRange, CalendarCheck, CalendarClock, FileText, Fish, ShoppingCart, LogOut, X, Timer, PackageCheck, UtensilsCrossed, NotebookText, Megaphone } from 'lucide-react';
+import { Home, ClipboardList, BookOpen, CalendarDays, CalendarRange, CalendarCheck, CalendarClock, FileText, Fish, ShoppingCart, LogOut, X, Timer, PackageCheck, UtensilsCrossed, NotebookText, Megaphone, AlarmClock } from 'lucide-react';
 import { STATIONS } from '../data/stations';
 import { navForProfile } from './BottomNav';
 import { PushMenuRow } from './PushControls';
@@ -7,6 +7,7 @@ import { PushMenuRow } from './PushControls';
 // comes from the same role profile as the mobile bottom nav.
 const NAV_META = {
   dashboard:    { label: 'בית',              Icon: Home },
+  timers:       { label: 'טיימר',            Icon: AlarmClock },
   prep:         { label: "צ'ק ליסט יומי",    Icon: ClipboardList },
   recipes:      { label: 'מתכונים',          Icon: BookOpen },
   weekly:       { label: 'משימות שבועיות',   Icon: CalendarDays },

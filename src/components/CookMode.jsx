@@ -1,26 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, Play, Pause, RotateCcw, Timer } from 'lucide-react';
 import { formatClock, formatDuration } from '../data/cookSteps';
+import { beep, unlockAudio } from '../utils/beep';
 
 // Step-by-step cooking: one step at a time, big text, a timer when the step has a time.
 // Timers keep running while you move to the next step.
-
-function beep(ctxRef) {
-  try { navigator.vibrate?.([300, 150, 300, 150, 600]); } catch (_) { /* ignore */ }
-  const ctx = ctxRef.current;
-  if (!ctx) return;
-  try {
-    [0, 0.45, 0.9].forEach(t => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.setValueAtTime(0.25, ctx.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.35);
-      o.connect(g); g.connect(ctx.destination);
-      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.4);
-    });
-  } catch (_) { /* ignore */ }
-}
 
 export default function CookMode({ title, steps, color, onClose }) {
   const [idx, setIdx]       = useState(0);
@@ -73,10 +57,7 @@ export default function CookMode({ title, steps, color, onClose }) {
   };
 
   function startTimer(i) {
-    if (!audioRef.current) {
-      try { audioRef.current = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { /* ignore */ }
-    }
-    audioRef.current?.resume?.();
+    unlockAudio(audioRef);
     const secs = timers[i]?.left > 0 ? timers[i].left : steps[i].seconds;
     setNow(Date.now());
     setTimers(prev => ({ ...prev, [i]: { endAt: Date.now() + secs * 1000, left: secs, done: false } }));
