@@ -39,8 +39,8 @@ module.exports = async function handler(req, res) {
 
   try {
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 2048,
+      model: 'claude-sonnet-5-5',
+      max_tokens: 8000,
       system: SYSTEM_PROMPT,
       messages: [
         {
@@ -59,7 +59,11 @@ module.exports = async function handler(req, res) {
       ],
     });
 
-    const text = response.content[0].text.trim();
+    if (response.stop_reason === 'refusal') {
+      return res.status(422).json({ error: 'OCR_REFUSED', message: 'AI declined to read this image' });
+    }
+    // Sonnet 5.5 may put a thinking block first, so take the text block.
+    const text = (response.content.find(b => b.type === 'text')?.text || '').trim();
     // Strip possible markdown code fences
     const clean = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     const parsed = JSON.parse(clean);
