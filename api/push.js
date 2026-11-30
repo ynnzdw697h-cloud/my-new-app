@@ -5,41 +5,20 @@
  *   subscribe   {subscription, welcome}  save this device; welcome sends a confirmation to it
  *   unsubscribe {endpoint}               forget this device
  *   notify      {id, text}               tell everybody else about a new team announcement (once per id)
+ *   timerStart  {id,name,seconds,endpoint}  ring this device when a kitchen timer ends (see _timerpush.js)
+ *   timerStop   {id}                     the timer was cancelled or stopped
  *
  * Devices are stored in teamServer/{tenant}/pushSubs (no app user can read that path).
  *
  * Required env vars: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY (without them the app hides notifications)
  */
-const webpush = require('web-push');
 const { admin, TENANT_ID, STATIC_CHEFS, loadDocs, requireAuth } = require('./_team');
-const { cleanSubscription, validEndpoint, subId, isActiveChef, recipients, announcementPayload, pushMessage } = require('./_pushlib');
+const { cleanSubscription, validEndpoint, subId, isActiveChef, recipients, announcementPayload } = require('./_pushlib');
+const { subsCol, setupPush, send } = require('./_pushsend');
+const { startTimerPush, stopTimerPush } = require('./_timerpush');
 
-// Contact address the push services require
-const SUBJECT = 'https://my-new-app-kohl-iota.vercel.app';
-const SEND_OPTIONS = { TTL: 24 * 60 * 60, urgency: 'high', timeout: 8000 };
-
-const subsCol = () => admin.firestore().collection(`teamServer/${TENANT_ID}/pushSubs`);
 const sentCol = () => admin.firestore().collection(`teamServer/${TENANT_ID}/pushSent`);
 const fail = (res, status, error) => res.status(status).json({ error });
-
-// Returns true if delivered to the push service. A dead registration is deleted.
-async function send({ subscription, origin }, payload) {
-  const service = new URL(subscription.endpoint).hostname;
-  const device = subId(subscription.endpoint).slice(0, 6);
-  const format = origin ? 'declarative' : 'plain';
-  try {
-    const result = await webpush.sendNotification(subscription, JSON.stringify(pushMessage(payload, origin)), SEND_OPTIONS);
-    console.log('[Push] accepted', { service, device, format, status: result?.statusCode });
-    return true;
-  } catch (err) {
-    if (err.statusCode === 404 || err.statusCode === 410) {
-      await subsCol().doc(subId(subscription.endpoint)).delete();
-    } else {
-      console.error('[Push] send failed:', { service, device, format, status: err.statusCode || err.message, reason: err.body });
-    }
-    return false;
-  }
-}
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return fail(res, 405, 'METHOD_NOT_ALLOWED');
@@ -50,11 +29,9 @@ module.exports = async function handler(req, res) {
     const user = await requireAuth(req);
     if (!user) return fail(res, 401, 'UNAUTHORIZED');
 
-    const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
-    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return fail(res, 503, 'NOT_CONFIGURED');
-    webpush.setVapidDetails(SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    if (!setupPush()) return fail(res, 503, 'NOT_CONFIGURED');
 
-    if (action === 'key') return res.status(200).json({ publicKey: VAPID_PUBLIC_KEY });
+    if (action === 'key') return res.status(200).json({ publicKey: process.env.VAPID_PUBLIC_KEY });
 
     if (action === 'unsubscribe') {
       if (!validEndpoint(body.endpoint)) return fail(res, 400, 'BAD_SUBSCRIPTION');
@@ -97,6 +74,11 @@ module.exports = async function handler(req, res) {
       console.log('[Push] notify', { registered: all.length, targets: targets.length });
       const results = await Promise.all(targets.map(s => send(s, payload)));
       return res.status(200).json({ sent: results.filter(Boolean).length });
+    }
+
+    if (action === 'timerStart' || action === 'timerStop') {
+      const [status, result] = await (action === 'timerStart' ? startTimerPush : stopTimerPush)(chefId, body);
+      return res.status(status).json(result);
     }
 
     return fail(res, 400, 'UNKNOWN_ACTION');

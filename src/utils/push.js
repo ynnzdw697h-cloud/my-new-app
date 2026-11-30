@@ -147,6 +147,31 @@ export async function notifyTeam(id, text) {
   try { await call({ action: 'notify', id, text }); } catch (_) { /* the announcement itself is saved */ }
 }
 
+// Kitchen timers: ring this phone when the app is closed or locked.
+// One request at a time, so a quick "cancel" never overtakes its "start".
+let timerQueue = Promise.resolve();
+function inOrder(task) {
+  timerQueue = timerQueue.then(task).catch(() => false);
+  return timerQueue;
+}
+
+// Resolves to true only when the server confirmed it will notify
+export const timerPushStart = (id, name, endAt) => inOrder(async () => {
+  if (state.status !== 'on') return false;
+  const sub = await currentSubscription();
+  if (!sub) return false;
+  const seconds = Math.ceil((endAt - Date.now()) / 1000);
+  if (seconds < 1) return false;
+  await call({ action: 'timerStart', id, name, seconds, endpoint: sub.endpoint }, { keepalive: true });
+  return true;
+});
+
+export const timerPushStop = id => inOrder(async () => {
+  if (state.status !== 'on') return false;
+  await call({ action: 'timerStop', id }, { keepalive: true });
+  return true;
+});
+
 export function usePush() {
   return useSyncExternalStore(subscribeStore, getState);
 }

@@ -102,12 +102,16 @@ function loadView(user, role) {
 export function lastStationKey(user) { return `villa_akadia_last_station:${user}`; }
 
 // Inner component — rendered only after login, always inside TenantProvider
-const viewFromUrl = () =>
-  new URLSearchParams(window.location.search).get('view') === 'announcements' ? 'announcements' : null;
+// Screens a tapped notification may open
+const NOTIFICATION_VIEWS = ['announcements', 'timers'];
+const viewFromUrl = () => {
+  const view = new URLSearchParams(window.location.search).get('view');
+  return NOTIFICATION_VIEWS.includes(view) ? view : null;
+};
 
 function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) {
   const home = homeFor(role);
-  // A tapped notification opens the app with ?view=announcements
+  // A tapped notification opens the app with ?view=...
   const [view, setView]                         = useState(() => viewFromUrl() || loadView(user, role));
   const [stationOpen,      setStationOpen]       = useState(false);
   const [activeDeliveryId, setActiveDeliveryId] = useState(null);
@@ -177,7 +181,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
   useEffect(() => {
     if (viewFromUrl()) window.history.replaceState(window.history.state, '', window.location.pathname);
     const onMessage = e => {
-      if (e.data?.type === 'open-view' && e.data.view === 'announcements') { setSearchOpen(false); navigate('announcements'); }
+      if (e.data?.type === 'open-view' && NOTIFICATION_VIEWS.includes(e.data.view)) { setSearchOpen(false); navigate(e.data.view); }
     };
     navigator.serviceWorker?.addEventListener('message', onMessage);
     return () => navigator.serviceWorker?.removeEventListener('message', onMessage);

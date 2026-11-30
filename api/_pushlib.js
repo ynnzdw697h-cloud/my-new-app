@@ -68,4 +68,14 @@ function pushMessage({ title, body, view, tag }, origin) {
   };
 }
 
-module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, pushMessage };
+// A finished kitchen timer. A different tag each time, so every repeat alerts again.
+function timerPayload(id, name, n) {
+  return {
+    title: `${name}: הזמן נגמר`,
+    body: n > 1 ? 'תזכורת' : 'וילה אכדיה',
+    view: 'timers',
+    tag: `timer-${id}-${n}`,
+  };
+}
+
+module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, timerPayload, pushMessage };

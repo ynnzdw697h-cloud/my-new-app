@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/timer-ring.js": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "timer-ring", "maxDeliveries": 3, "retryAfterSeconds": 15 }]
+    }
+  },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],

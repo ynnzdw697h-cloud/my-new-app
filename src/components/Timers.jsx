@@ -6,6 +6,8 @@ import { UndoToast } from './PrepCelebrations';
 import TimeDial from './TimeDial';
 import { X } from 'lucide-react';
 import { useTimerShortcuts } from '../utils/timerShortcuts';
+import { usePush } from '../utils/push';
+import { PushMenuRow } from './PushControls';
 
 const card = { background: 'var(--bg-card)', border: '1px solid var(--border)' };
 const rowButton = 'min-h-[48px] px-5 rounded-xl text-lg font-semibold text-text-primary flex-shrink-0 transition-colors duration-150 active:bg-white/20';
@@ -16,6 +18,7 @@ export default function Timers({ color }) {
   const [custom, setCustom] = useState(0); // seconds
   const [label, setLabel] = useState('');
   const { shortcuts, add, remove, restore } = useTimerShortcuts();
+  const { status: pushStatus } = usePush();
   const name = label.trim();
   const [toast, setToast] = useState(null); // { id, text, undoable, undo }
   const sorted = [...timers].sort((a, b) => a.endAt - b.endAt);
@@ -59,7 +62,10 @@ export default function Timers({ color }) {
             const left = secondsLeft(t, now);
             return (
               <li key={t.id} className="flex items-center gap-3 min-h-[72px] rounded-xl px-4 py-2" style={left ? card : { ...card, border: '2px solid #F59E0B' }}>
-                <span className="flex-1 min-w-0 text-lg font-medium text-text-primary">{t.name}{!left && ' · הזמן נגמר'}</span>
+                <span className="flex-1 min-w-0 text-lg font-medium text-text-primary break-words">
+                  {t.name}{!left && ' · הזמן נגמר'}
+                  {left > 0 && t.push && <span className="block text-base font-normal text-text-secondary">תגיע התראה</span>}
+                </span>
                 <span className="text-3xl font-bold tabular-nums text-text-primary" dir="ltr">{formatClock(left)}</span>
                 <button type="button" onClick={() => (left ? cancel(t) : removeTimer(t.id))} className={rowButton} style={card}>
                   {left ? 'ביטול' : 'עצור'}
@@ -112,7 +118,14 @@ export default function Timers({ color }) {
         </button>
       </form>
 
-      <p className="text-base text-text-secondary">הטיימר לא מצלצל כשהטלפון נעול או כשהאפליקציה סגורה.</p>
+      <div className="space-y-2">
+        <p className="text-base text-text-secondary">
+          {pushStatus === 'on'
+            ? 'כשהטלפון נעול או האפליקציה סגורה תגיע התראה (לא צלצול הפעמון). במצב שקט לא יהיה צליל.'
+            : 'בלי התראות, הטיימר לא מצלצל כשהטלפון נעול או כשהאפליקציה סגורה.'}
+        </p>
+        {pushStatus === 'off' && <PushMenuRow />}
+      </div>
 
       <UndoToast toast={toast} onUndo={() => { toast.undo(); setToast(null); }} />
     </div>
