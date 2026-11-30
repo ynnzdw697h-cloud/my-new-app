@@ -24,6 +24,9 @@ const ERRORS = {
 const SpeechRecognition = typeof window !== 'undefined'
   && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
+// The chat shows plain text: drop markdown bold/headings if the model adds them.
+const plain = t => (t || '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s*/gm, '');
+
 const storageKey = user => `ai_chat_${user}`;
 function loadChat(user) {
   try { return JSON.parse(sessionStorage.getItem(storageKey(user)) || '[]'); } catch { return []; }
@@ -227,7 +230,7 @@ export default function AiAssistant({ user, station, className = '', style }) {
                       ? { background: 'rgba(59,130,246,0.22)', color: 'var(--text)' }
                       : { background: 'var(--bg-card-solid)', border: '1px solid var(--border)', color: m.error ? 'var(--danger)' : 'var(--text)' }}
                   >
-                    {m.content || (busy && i === messages.length - 1 ? (status || 'חושב…') : '')}
+                    {plain(m.content) || (busy && i === messages.length - 1 ? (status || 'חושב…') : '')}
                   </div>
                 </div>
               ))}

@@ -18,7 +18,11 @@ const T = require('./_agent/time');
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-const MODEL          = 'claude-sonnet-5-5';
+// Haiku 5.5: same answers as Sonnet 5.5 in a 10-question test (2026-11-30), ~20x cheaper.
+// AGENT_MODEL (Vercel env) switches the model without a code change, e.g. claude-sonnet-5-5.
+const MODEL          = process.env.AGENT_MODEL || 'claude-haiku-5-5';
+// Server-side refusal fallback exists for Sonnet 5.5, not for Haiku 5.5.
+const FALLBACK       = MODEL === 'claude-sonnet-5-5' ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {};
 const MAX_ROUNDS     = 6;     // tool-call rounds per question
 const MAX_MESSAGES   = 20;    // conversation turns kept
 const MAX_CHARS      = 2000;  // per message
@@ -33,11 +37,12 @@ const SYSTEM = `אתה "המוח" של אפליקציית המטבח של מסע
 - כמויות תמיד עם יחידה. כשמבקשים להכפיל/לחלק מתכון — השתמש ב-multiplier של get_recipe ואל תחשב בראש.
 - כל מידע על המטבח (מתכונים, צ׳קליסט, חוסרים, סידור, ספקים, הכנות במקרר) — בדוק קודם בכלים. לעולם אל תמציא מתכון, כמות, שם או משימה.
 - אם הכלים לא מחזירים את המידע, תגיד בפשטות שאין לך את זה באפליקציה ואל תנחש.
+- אל תמיר יחידות ואל תעריך מספרים בעצמך (למשל גרמים לכמה ביצים). תן את הכמות בדיוק כמו שהיא כתובה במתכון.
 - "הפס שלי", "אני", "שלי" = הטבח והפס שמופיעים למטה.
 - שאלות בישול כלליות (טכניקה, טמפרטורות, תחליפים, בטיחות מזון) אפשר לענות מהידע שלך, וציין בקצרה שזה ידע כללי ולא נוהל של המטבח.
 - זמנים שמגיעים בכלים כ-UTC — הצג בשעון ישראל.
 - אתה רק קורא ועונה. אם מבקשים לשנות משהו (לסמן משימה, להוסיף חוסר, להזמין), תגיד שעדיין אי אפשר דרכך ותכוון למסך המתאים באפליקציה: צ׳קליסט, חוסרים והערות, ספירת חלבונים, הזמנות ספקים, סידור עבודה.
-- בלי markdown כבד: בלי כותרות ובלי טבלאות. מותר תבליטים פשוטים עם "•".`;
+- טקסט רגיל בלבד: בלי כוכביות (**), בלי כותרות ובלי טבלאות. מותר תבליטים פשוטים עם "•".`;
 
 function sse(res, event) {
   res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -116,8 +121,7 @@ module.exports = async function handler(req, res) {
       const stream = client.beta.messages.stream({
         model: MODEL,
         max_tokens: 4000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        ...FALLBACK,
         output_config: { effort: 'medium' },
         system,
         tools,
