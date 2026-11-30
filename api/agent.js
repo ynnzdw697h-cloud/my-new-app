@@ -28,7 +28,7 @@ const FALLBACK       = MODEL === 'claude-sonnet-5-5' ? { betas: ['server-side-fa
 const MAX_ROUNDS     = 6;     // tool-call rounds per question
 const MAX_MESSAGES   = 20;    // conversation turns kept
 const MAX_CHARS      = 2000;  // per message
-const DAILY_LIMIT    = 80;    // questions per cook per day
+const DAILY_LIMIT    = 20;    // questions per cook per day (managers: ADMIN_LIMIT)
 const ADMIN_LIMIT    = 200;
 
 // Stable part of the instructions (cached together with the tool list).
