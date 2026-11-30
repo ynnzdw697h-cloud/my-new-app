@@ -4,6 +4,7 @@
 
 const { admin, TENANT_ID, loadDocs, STATIC_CHEFS } = require('../_team');
 const T = require('./time');
+const { ACTION_TOOLS, ACTION_LABELS } = require('./actions');
 
 // Plain-data files only (no imports inside them), loaded straight from the app source
 // so the agent never has its own copy of recipes or tasks.
@@ -370,7 +371,7 @@ const ADMIN_TOOLS = [
 ];
 
 function toolsFor(ctx) {
-  return (ctx.admin ? [...TOOLS, ...ADMIN_TOOLS] : TOOLS)
+  return [...TOOLS, ...(ctx.admin ? ADMIN_TOOLS : []), ...ACTION_TOOLS]
     .map(({ name, description, input_schema }) => ({ name, description, input_schema }));
 }
 
@@ -380,10 +381,11 @@ const LABELS = {
   get_shift_notes: 'קורא הערות משמרת', get_announcements: 'קורא הודעות', get_protein_count: 'בודק ספירת חלבונים',
   get_prepared_batches: 'בודק הכנות במקרר', get_supplier_info: 'בודק ספקים', get_schedule: 'בודק סידור עבודה',
   get_manager_schedule_data: 'בודק נתוני מנהל',
+  ...ACTION_LABELS,
 };
 
 async function runTool(name, input, ctx) {
-  const tool = [...TOOLS, ...ADMIN_TOOLS].find(t => t.name === name);
+  const tool = [...TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS].find(t => t.name === name);
   if (!tool) return { error: `כלי לא מוכר: ${name}` };
   return tool.run(input || {}, ctx);
 }

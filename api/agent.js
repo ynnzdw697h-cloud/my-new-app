@@ -9,7 +9,9 @@
  *   { type: 'text', text }    — a piece of the answer
  *   { type: 'done' } / { type: 'error', text }
  *
- * Stage 1: the agent only reads (see api/_agent/tools.js). It never changes data.
+ *   { type: 'proposal', proposal } — an action waiting for the cook's ✅/❌ (see api/_agent/actions.js)
+ *
+ * The agent never writes by itself: actions are saved only by /api/agent-action after the cook confirms.
  */
 const { default: Anthropic } = require('@anthropic-ai/sdk');
 const { admin, TENANT_ID, requireAuth } = require('./_team');
@@ -41,7 +43,9 @@ const SYSTEM = `אתה "המוח" של אפליקציית המטבח של מסע
 - "הפס שלי", "אני", "שלי" = הטבח והפס שמופיעים למטה.
 - שאלות בישול כלליות (טכניקה, טמפרטורות, תחליפים, בטיחות מזון) אפשר לענות מהידע שלך, וציין בקצרה שזה ידע כללי ולא נוהל של המטבח.
 - זמנים שמגיעים בכלים כ-UTC — הצג בשעון ישראל.
-- אתה רק קורא ועונה. אם מבקשים לשנות משהו (לסמן משימה, להוסיף חוסר, להזמין), תגיד שעדיין אי אפשר דרכך ותכוון למסך המתאים באפליקציה: צ׳קליסט, חוסרים והערות, ספירת חלבונים, הזמנות ספקים, סידור עבודה.
+- פעולות: אתה יכול להוסיף חוסר, להוסיף הערת משמרת ולסמן משימה בצ׳קליסט כבוצעה, דרך כלי ה-propose_*. הכלים לא שומרים: הטבח מקבל כרטיס אישור ורק לחיצה שלו על "כן" שומרת. אחרי הצעה, תגיד במשפט קצר שצריך לאשר בכרטיס, ולעולם אל תגיד שזה כבר נשמר או בוצע.
+- השתמש בכלי פעולה רק כשהטבח ביקש במפורש לעשות משהו ("חסרה שמנת", "סיימתי את הקיסר", "תרשום ש..."), לא כשהוא רק שואל שאלה.
+- כל שינוי אחר (ספירת חלבונים, הזמנות ספקים, סידור עבודה, מחיקה) — עדיין אי אפשר דרכך. תכוון למסך המתאים באפליקציה.
 - טקסט רגיל בלבד: בלי כוכביות (**), בלי כותרות ובלי טבלאות. מותר תבליטים פשוטים עם "•".`;
 
 function sse(res, event) {
@@ -149,6 +153,11 @@ module.exports = async function handler(req, res) {
       const results = await Promise.all(calls.map(async call => {
         try {
           const out = await runTool(call.name, call.input, ctx);
+          if (out && out.proposal) {
+            // Shown to the cook as a ✅/❌ card; written only by /api/agent-action after "כן".
+            sse(res, { type: 'proposal', proposal: out.proposal });
+            return { type: 'tool_result', tool_use_id: call.id, content: `הוצג לטבח כרטיס אישור: "${out.proposal.summary}". עוד לא נשמר כלום.` };
+          }
           return { type: 'tool_result', tool_use_id: call.id, content: JSON.stringify(out) };
         } catch (err) {
           console.error('[Agent] tool failed:', call.name, err.message);

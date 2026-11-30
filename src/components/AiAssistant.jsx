@@ -1,13 +1,14 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, X, Mic, Send, Trash2 } from 'lucide-react';
+import { Sparkles, X, Mic, Send, Trash2, Check } from 'lucide-react';
 import { auth } from '../firebase';
 import { useBackClose } from '../hooks/useBackClose';
 import { useHaptic } from '../hooks/useHaptic';
 
 // "שאל את המטבח" — the AI assistant. A round button on every screen opens a full-screen chat.
 // The answers come from /api/agent, which reads the app's real data (recipes, checklist,
-// shortages, schedule, suppliers). It only reads; it never changes anything.
+// shortages, schedule, suppliers). It can also add a shortage, add a shift note or tick a checklist
+// task, but only through a card the cook confirms with "כן" (see api/_agent/actions.js).
 
 const SUGGESTIONS = [
   'מה נשאר לי בצ׳קליסט?',
@@ -30,6 +31,26 @@ const plain = t => (t || '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s*
 const storageKey = user => `ai_chat_${user}`;
 function loadChat(user) {
   try { return JSON.parse(sessionStorage.getItem(storageKey(user)) || '[]'); } catch { return []; }
+}
+
+// What the agent sees of an earlier answer: its text plus what happened to each action card.
+const PROPOSAL_NOTE = { pending: 'ממתין לאישור', done: 'הטבח אישר ונשמר', cancelled: 'הטבח ביטל', error: 'השמירה נכשלה' };
+function historyText(m) {
+  const notes = (m.proposals || []).map(p => `[${PROPOSAL_NOTE[p.state] || PROPOSAL_NOTE.pending}: ${p.summary}]`);
+  return [m.content, ...notes].filter(Boolean).join('\n');
+}
+
+async function confirmAction(proposal) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('UNAUTHORIZED');
+  const res = await fetch('/api/agent-action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
+    body: JSON.stringify({ kind: proposal.kind, payload: proposal.payload }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'SAVE_FAILED');
+  return data.message;
 }
 
 // Sends the conversation and calls onEvent for every streamed event.
@@ -89,8 +110,9 @@ export default function AiAssistant({ user, station, className = '', style }) {
     if (!q || busy) return;
     vibrate();
     setInput('');
-    const history = [...messages.filter(m => !m.error), { role: 'user', content: q }];
-    setMessages([...history, { role: 'assistant', content: '' }]);
+    const kept = messages.filter(m => !m.error);
+    const history = [...kept.map(m => ({ role: m.role, content: m.role === 'assistant' ? historyText(m) : m.content })), { role: 'user', content: q }];
+    setMessages([...kept, { role: 'user', content: q }, { role: 'assistant', content: '' }]);
     setBusy(true);
     setStatus('חושב…');
 
@@ -104,6 +126,7 @@ export default function AiAssistant({ user, station, className = '', style }) {
       await askAgent(history.slice(-20), station, ev => {
         if (ev.type === 'text') { setStatus(''); update(m => ({ ...m, content: m.content + ev.text })); }
         else if (ev.type === 'status') setStatus(ev.text);
+        else if (ev.type === 'proposal') update(m => ({ ...m, proposals: [...(m.proposals || []), { ...ev.proposal, state: 'pending' }] }));
         else if (ev.type === 'error') update(m => ({ ...m, content: m.content || ev.text, error: !m.content }));
       });
     } catch (err) {
@@ -115,6 +138,23 @@ export default function AiAssistant({ user, station, className = '', style }) {
       setStatus('');
     }
   }, [busy, messages, station, vibrate]);
+
+  // ✅ / ❌ on an action card
+  const setProposal = (msgIndex, id, patch) => setMessages(prev => prev.map((m, i) => (i !== msgIndex ? m : {
+    ...m, proposals: m.proposals.map(p => (p.id === id ? { ...p, ...patch } : p)),
+  })));
+
+  async function answerProposal(msgIndex, p, yes) {
+    vibrate();
+    if (!yes) { setProposal(msgIndex, p.id, { state: 'cancelled' }); return; }
+    setProposal(msgIndex, p.id, { state: 'saving' });
+    try {
+      const result = await confirmAction(p);
+      setProposal(msgIndex, p.id, { state: 'done', result });
+    } catch {
+      setProposal(msgIndex, p.id, { state: 'error' });
+    }
+  }
 
   function toggleMic() {
     if (!SpeechRecognition) return;
@@ -222,7 +262,7 @@ export default function AiAssistant({ user, station, className = '', style }) {
               )}
 
               {messages.map((m, i) => (
-                <div key={i} className={`flex ${m.role === 'user' ? 'justify-start' : 'justify-end'}`}>
+                <div key={i} className={`flex flex-col gap-2 ${m.role === 'user' ? 'items-start' : 'items-end'}`}>
                   <div
                     dir="auto"
                     className="max-w-[88%] rounded-2xl px-4 py-3 text-lg leading-relaxed whitespace-pre-wrap break-words"
@@ -232,6 +272,9 @@ export default function AiAssistant({ user, station, className = '', style }) {
                   >
                     {plain(m.content) || (busy && i === messages.length - 1 ? (status || 'חושב…') : '')}
                   </div>
+                  {(m.proposals || []).map(p => (
+                    <ActionCard key={p.id} p={p} onAnswer={yes => answerProposal(i, p, yes)} />
+                  ))}
                 </div>
               ))}
               {busy && status && messages[messages.length - 1]?.content && (
@@ -276,5 +319,39 @@ export default function AiAssistant({ user, station, className = '', style }) {
         )}
       </AnimatePresence>
     </>
+  );
+}
+
+// An action the assistant wants to save. Nothing is written until the cook taps "כן".
+function ActionCard({ p, onAnswer }) {
+  const pending = p.state === 'pending';
+  const color = { done: 'var(--success)', cancelled: 'var(--text-3)', error: 'var(--danger)' }[p.state] || 'var(--warning)';
+  const label = {
+    saving: 'שומר…',
+    done: `✅ ${p.result || 'נשמר'}`,
+    cancelled: 'בוטל, לא נשמר כלום',
+    error: 'השמירה נכשלה. אפשר לעשות את זה במסך עצמו.',
+  }[p.state];
+  return (
+    <div className="w-[88%] rounded-2xl px-4 py-4 space-y-3"
+      style={{ background: 'var(--bg-card-solid)', border: `1.5px solid ${color}` }}>
+      <div className="text-lg font-bold leading-snug" dir="auto" style={{ color: 'var(--text)' }}>{p.summary}</div>
+      {pending ? (
+        <div className="grid grid-cols-2 gap-3">
+          <button onClick={() => onAnswer(true)}
+            className="min-h-[56px] rounded-2xl text-lg font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            style={{ background: 'var(--success)', color: '#0b0b0b' }}>
+            <Check size={22} strokeWidth={3} /> כן
+          </button>
+          <button onClick={() => onAnswer(false)}
+            className="min-h-[56px] rounded-2xl text-lg font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-md)', color: 'var(--text)' }}>
+            <X size={22} strokeWidth={3} /> לא
+          </button>
+        </div>
+      ) : (
+        <div className="text-base font-semibold" style={{ color }}>{label}</div>
+      )}
+    </div>
   );
 }
