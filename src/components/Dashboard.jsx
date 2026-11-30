@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Camera, PackageCheck, ShoppingCart, Fish, ChevronLeft, NotebookText, Megaphone } from 'lucide-react';
+import { Camera, PackageCheck, ShoppingCart, Fish, ChevronLeft, NotebookText, Megaphone, AlarmClock } from 'lucide-react';
 import { useRef, useEffect, useState, useCallback, memo } from 'react';
 import { STATIONS } from '../data/stations';
 import { PLACEHOLDER_STATIONS } from '../data/prepTasks';
@@ -16,6 +16,7 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { useTenantId } from '../context/TenantContext';
 import { Sheet, Button } from './ui';
 import { PushCard } from './PushControls';
+import { startIphoneTimer, useIphoneRing } from '../utils/iphoneTimer';
 
 /* ── Time-of-day greeting ── */
 function getTimeOfDay() {
@@ -430,6 +431,7 @@ function MyShortages({ user, onOpen }) {
 export default function Dashboard({ station, user, prep, onNavigate, role }) {
   const st = STATIONS[station];
   const { avatars, saveAvatar } = useChefAvatars();
+  const [iphoneRing] = useIphoneRing();
 
   const isChecker = role === 'checker';
 
@@ -461,6 +463,16 @@ export default function Dashboard({ station, user, prep, onNavigate, role }) {
       <Header user={user} color={st.color} avatars={avatars} saveAvatar={saveAvatar} streak={prep.streak.count} />
 
       <MyStationCard station={st} prep={prep} onOpen={() => onNavigate('prep')} />
+
+      <button
+        onClick={() => { vibrate(); if (iphoneRing) startIphoneTimer(); else onNavigate('timers'); }}
+        className="w-full text-right rounded-xl px-4 flex items-center gap-3 min-h-[64px] active:bg-white/5 transition-colors"
+        style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}
+      >
+        <AlarmClock size={22} strokeWidth={1.5} className="text-text-secondary flex-shrink-0" aria-hidden="true" />
+        <span className="flex-1 text-lg font-medium text-text-primary">טיימר</span>
+        <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" aria-hidden="true" />
+      </button>
 
       <PushCard />
 

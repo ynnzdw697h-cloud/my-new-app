@@ -8,9 +8,22 @@ import { X } from 'lucide-react';
 import { useTimerShortcuts } from '../utils/timerShortcuts';
 import { usePush } from '../utils/push';
 import { PushMenuRow } from './PushControls';
+import IphoneRing from './IphoneRing';
+import { isIos, startIphoneTimer, useIphoneRing } from '../utils/iphoneTimer';
 
 const card = { background: 'var(--bg-card)', border: '1px solid var(--border)' };
 const rowButton = 'min-h-[48px] px-5 rounded-xl text-lg font-semibold text-text-primary flex-shrink-0 transition-colors duration-150 active:bg-white/20';
+
+// With the iPhone ring on, the dial is only needed for adding a shortcut
+function Foldable({ folded, title, children }) {
+  if (!folded) return children;
+  return (
+    <details>
+      <summary className="min-h-[56px] flex items-center text-lg font-semibold text-text-secondary">{title}</summary>
+      {children}
+    </details>
+  );
+}
 
 export default function Timers({ color }) {
   const timers = useTimers();
@@ -20,6 +33,14 @@ export default function Timers({ color }) {
   const { shortcuts, add, remove, restore } = useTimerShortcuts();
   const { status: pushStatus } = usePush();
   const name = label.trim();
+  const [iphoneRing, setIphoneRing] = useIphoneRing();
+
+  // With the iPhone ring on, the Clock app runs the timer instead of this app.
+  // Called straight from a tap, so the phone allows opening the shortcut.
+  function start(timerName, seconds) {
+    if (iphoneRing) startIphoneTimer(seconds);
+    else startTimer(timerName, seconds);
+  }
   const [toast, setToast] = useState(null); // { id, text, undoable, undo }
   const sorted = [...timers].sort((a, b) => a.endAt - b.endAt);
 
@@ -49,7 +70,7 @@ export default function Timers({ color }) {
   function submitCustom(e) {
     e.preventDefault();
     if (!custom) return;
-    startTimer(name || `טיימר ${formatDuration(custom)}`, custom);
+    start(name || `טיימר ${formatDuration(custom)}`, custom);
     setCustom(0);
     setLabel('');
   }
@@ -76,17 +97,19 @@ export default function Timers({ color }) {
         </ul>
       )}
 
+      {isIos() && <IphoneRing on={iphoneRing} onChange={setIphoneRing} color={color} />}
+
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-text-secondary">הפעלה מהירה</h2>
         {TIMER_PRESETS.map(p => (
-          <button key={p.id} type="button" onClick={() => startTimer(p.name, p.minutes * 60)} className="w-full flex items-center gap-3 min-h-[72px] rounded-xl px-4 text-right text-lg transition-colors duration-150 active:bg-white/10" style={card}>
+          <button key={p.id} type="button" onClick={() => start(p.name, p.minutes * 60)} className="w-full flex items-center gap-3 min-h-[72px] rounded-xl px-4 text-right text-lg transition-colors duration-150 active:bg-white/10" style={card}>
             <span className="flex-1 font-medium text-text-primary">{p.name}</span>
             <span className="text-text-secondary">{p.minutes} דק׳</span>
           </button>
         ))}
         {shortcuts.map(s => (
           <div key={s.id} className="flex items-stretch gap-2">
-            <button type="button" onClick={() => startTimer(s.name, s.seconds)} className="flex-1 min-w-0 flex items-center gap-3 min-h-[72px] rounded-xl px-4 text-right text-lg transition-colors duration-150 active:bg-white/10" style={card}>
+            <button type="button" onClick={() => start(s.name, s.seconds)} className="flex-1 min-w-0 flex items-center gap-3 min-h-[72px] rounded-xl px-4 text-right text-lg transition-colors duration-150 active:bg-white/10" style={card}>
               <span className="flex-1 min-w-0 font-medium text-text-primary break-words">{s.name}</span>
               <span className="text-text-secondary flex-shrink-0">{formatDuration(s.seconds)}</span>
             </button>
@@ -95,10 +118,16 @@ export default function Timers({ color }) {
             </button>
           </div>
         ))}
+        {iphoneRing && (
+          <button type="button" onClick={() => startIphoneTimer()} className="w-full min-h-[72px] rounded-xl px-4 text-lg font-bold text-white" style={{ background: color }}>
+            זמן אחר
+          </button>
+        )}
       </section>
 
+      <Foldable folded={iphoneRing} title="קיצור חדש">
       <form onSubmit={submitCustom} className="space-y-2">
-        <h2 className="text-lg font-semibold text-text-secondary">זמן אחר</h2>
+        {!iphoneRing && <h2 className="text-lg font-semibold text-text-secondary">זמן אחר</h2>}
         <label htmlFor="timer-label" className="block text-base text-text-secondary">למה הטיימר? (לא חובה)</label>
         <input
           id="timer-label"
@@ -117,15 +146,16 @@ export default function Timers({ color }) {
           {name && custom ? 'שמור כקיצור' : 'לשמירה כקיצור: כתוב שם ובחר זמן'}
         </button>
       </form>
+      </Foldable>
 
-      <div className="space-y-2">
+      {!iphoneRing && <div className="space-y-2">
         <p className="text-base text-text-secondary">
           {pushStatus === 'on'
             ? 'כשהטלפון נעול או האפליקציה סגורה תגיע התראה (לא צלצול הפעמון). במצב שקט לא יהיה צליל.'
             : 'בלי התראות, הטיימר לא מצלצל כשהטלפון נעול או כשהאפליקציה סגורה.'}
         </p>
         {pushStatus === 'off' && <PushMenuRow />}
-      </div>
+      </div>}
 
       <UndoToast toast={toast} onUndo={() => { toast.undo(); setToast(null); }} />
     </div>
