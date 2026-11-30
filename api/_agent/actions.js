@@ -29,6 +29,29 @@ const MAX_TEXT = 200;
 const MAX_ITEMS = 15;
 
 const norm = s => String(s || '').toLowerCase().replace(/[׳'"״`]/g, '').replace(/\s+/g, ' ').trim();
+// Loose word match for spoken Hebrew: plurals ("שניצלים" ~ "שניצל") and small typos ("קאצו" ~ "קאטסו").
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return d[a.length][b.length];
+}
+const wordsOf = s => norm(s).split(' ').filter(w => w.length >= 3);
+function wordsMatch(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a))) return true;
+  return Math.min(a.length, b.length) >= 4 && editDistance(a, b) <= 2;
+}
+// Every word the cook said has a close word in the item name ("טרטר טונה" needs both).
+const looselyNames = (said, name) => {
+  const sw = wordsOf(said), nw = wordsOf(name);
+  return sw.length > 0 && sw.every(w => nw.some(n => wordsMatch(w, n)));
+};
+
 const cleanText = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
 const fmt = n => String(Math.round(n * 100) / 100);
 
@@ -210,7 +233,7 @@ async function proteinList() {
 }
 
 async function propose_update_protein_count({ items }, ctx) {
-  const said = norm(ctx?.userText);
+  const said = norm(ctx?.convoText || ctx?.userText);
   const wanted = (Array.isArray(items) ? items : []).slice(0, MAX_ITEMS);
   if (!wanted.length) return { error: 'לא צוין מה לעדכן.' };
   const list = await proteinList();
@@ -225,11 +248,11 @@ async function propose_update_protein_count({ items }, ctx) {
       // The cook never said this full name (the agent filled it in): mark it so the cook checks it.
       const guessed = said && !said.includes(norm(exact[0].name));
       changes.push({ id: exact[0].id, qty: Math.round(qty), guessed,
-        label: `${exact[0].name}: ${Math.round(qty)} (היה ${exact[0].qty})${guessed ? ' ⚠️ לא אמרת את השם המלא' : ''}` });
+        label: `${exact[0].name}: ${Math.round(qty)} (היה ${exact[0].qty})${guessed ? ' ⚠️ לא נאמר בשם המלא' : ''}` });
       continue;
     }
     // Only the exact name goes on the card. "שניצל" is not assumed to be "שניצל סלמון": the cook is asked.
-    const near = list.filter(i => norm(i.name).includes(q) || (q.length > 2 && q.includes(norm(i.name))));
+    const near = list.filter(i => norm(i.name).includes(q) || (q.length > 2 && q.includes(norm(i.name))) || looselyNames(w?.name, i.name));
     if (near.length) guesses.push({ asked: w?.name, qty: Math.round(qty), maybe: near.map(h => h.name) });
     else notFound.push(w?.name);
   }
@@ -238,7 +261,16 @@ async function propose_update_protein_count({ items }, ctx) {
     ...(guesses.length ? { not_exact: guesses, message: 'אל תניח. שאל את הטבח לאיזה פריט התכוון (בשם המלא מהרשימה), ורק אחרי התשובה שלח כרטיס אחד עם כל הפריטים.' } : {}),
   };
   // Nothing goes on a card until every name is clear, so the cook gets one card, not two.
-  if (guesses.length || !changes.length) return Object.keys(report).length ? report : { error: 'אין מה לעדכן.' };
+  // The agent already got "ask the cook" in this answer and now sends names the cook never said:
+  // it is guessing. Refuse, so the cook is really asked.
+  if (ctx && ctx.proteinUnclear && changes.some(c => c.guessed)) {
+    return { error: 'עוד לא שאלת את הטבח. אל תשלים שמות בעצמך: שאל אותו קודם, וחכה לתשובה שלו.' };
+  }
+  // One card with everything, or no card: anything unclear or unknown means ask first.
+  if (guesses.length || notFound.length || !changes.length) {
+    if (ctx) ctx.proteinUnclear = true;
+    return { ...report, ...(changes.length ? { clear_so_far: changes.map(c => c.label) } : {}), message: 'לא נשלח כרטיס. שאל את הטבח על הפריטים שלא ברורים (הצע את השמות מהרשימה), ואחרי התשובה שלח קריאה אחת עם כל הפריטים.' };
+  }
   const labels = changes.map(c => c.label);
   const check = changes.some(c => c.guessed) ? ' בדוק את מה שמסומן ⚠️' : '';
   const summary = (labels.length === 1 ? `לעדכן ספירת חלבונים — ${labels[0]}?` : `לעדכן ${labels.length} פריטים בספירת החלבונים?`) + check;

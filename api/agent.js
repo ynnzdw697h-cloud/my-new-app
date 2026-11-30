@@ -98,7 +98,9 @@ module.exports = async function handler(req, res) {
   const station = ['cold', 'hot', 'checker'].includes(req.body?.station) ? req.body.station : null;
   // userText: what the cook actually said, so a card can flag items the agent guessed.
   const userText = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
-  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid, station, userText };
+  // convoText adds the agent's own earlier questions ("התכוונת לשניצל סלמון?" → "כן" counts as said).
+  const convoText = messages.map(m => m.content).join('\n');
+  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid, station, userText, convoText };
 
   try {
     if (!(await takeQuota(ctx.chefId, ctx.admin))) {
@@ -154,7 +156,10 @@ module.exports = async function handler(req, res) {
         if (msg.stop_reason === 'max_tokens') sse(res, { type: 'text', text: '…' });
         // The model said "card" but never called a propose_* tool, so no card exists. Make it call the tool.
         const said = msg.content.filter(b => b.type === 'text').map(b => b.text).join(' ');
-        if (msg.stop_reason === 'end_turn' && !proposed && !nudged && /כרטיס/.test(said)) {
+        // Only a claim that a card is already there ("הוצג לך כרטיס", "צריך ללחוץ כן"), not "אשלח כרטיס אחרי".
+        const claims = /(הוצג|הופיע|שקפץ|הכנתי).{0,20}כרטיס|כרטיס.{0,20}(שהוצג|שהופיע)|ללחוץ\s*"?כן|לאשר בכרטיס/.test(said)
+          && !/לא (שלחתי|הוצג|הופיע)/.test(said);
+        if (msg.stop_reason === 'end_turn' && !proposed && !nudged && claims) {
           nudged = true;
           convo.push({ role: 'assistant', content: msg.content });
           convo.push({ role: 'user', content: '(הודעת מערכת, לא מהטבח: לא קראת לכלי propose_*, ולכן לא הוצג שום כרטיס. אם הטבח ביקש פעולה — קרא לכלי עכשיו. אחרת תקן במשפט אחד.)' });

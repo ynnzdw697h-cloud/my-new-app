@@ -173,24 +173,34 @@ export default function AiAssistant({ user, station, className = '', style }) {
     }
   }
 
+  // Speech: keeps listening through short pauses and sends only after 2 seconds of silence,
+  // so a cook who stops to think mid-sentence isn't cut off. Tapping the mic again sends at once.
+  const SILENCE_MS = 2000;
+  const MAX_LISTEN_MS = 60000;
   function toggleMic() {
     if (!SpeechRecognition) return;
     if (listening) { recRef.current?.stop(); return; }
     const rec = new SpeechRecognition();
     rec.lang = 'he-IL';
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;
     let finalText = '';
+    let silence = null;
+    const stopSoon = () => { clearTimeout(silence); silence = setTimeout(() => rec.stop(), SILENCE_MS); };
+    const hardStop = setTimeout(() => rec.stop(), MAX_LISTEN_MS);
     rec.onresult = e => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += `${e.results[i][0].transcript} `;
         else interim += e.results[i][0].transcript;
       }
       setInput((finalText + interim).trim());
+      stopSoon();
     };
     rec.onerror = () => setListening(false);
     rec.onend = () => {
+      clearTimeout(silence);
+      clearTimeout(hardStop);
       setListening(false);
       recRef.current = null;
       if (finalText.trim()) send(finalText);
@@ -198,7 +208,8 @@ export default function AiAssistant({ user, station, className = '', style }) {
     recRef.current = rec;
     vibrate();
     setListening(true);
-    try { rec.start(); } catch { setListening(false); }
+    // Before the first word there is more time to start talking.
+    try { rec.start(); silence = setTimeout(() => rec.stop(), 6000); } catch { setListening(false); }
   }
 
   const empty = messages.length === 0;
