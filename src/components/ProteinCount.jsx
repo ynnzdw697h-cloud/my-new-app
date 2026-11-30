@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Minus, RotateCcw, Trash2, Pencil, Check, X } from 'lucide-react';
+import { Plus, Minus, RotateCcw, Trash2, Pencil, Check, X, Share2 } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useTenantId } from '../context/TenantContext';
@@ -10,14 +10,15 @@ import { useHaptic } from '../hooks/useHaptic';
 const DOC_ID   = 'protein_count';
 const TOAST_MS = 5000;
 
-const FIXED_ITEMS = [
-  { id: 'tartar_plate',    name: 'טרטר צלחת',    fixed: true },
-  { id: 'tartar_chirashi', name: "טרטר צ'יראשי", fixed: true },
-  { id: 'sea_bass',        name: 'פילה בר ים',   fixed: true },
-];
+// Every row is the kitchen's own (added on this screen) and can be deleted. There are no built-in rows.
 
-function buildDefaults() {
-  return FIXED_ITEMS.map(i => ({ ...i, qty: 0 }));
+// "ספירת חלבונים · יום ב׳ 30.11 · 18:55" + one line per item, for WhatsApp
+const DAY_LETTERS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+function whatsappText(items) {
+  const now = new Date();
+  const time = now.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+  const head = `ספירת חלבונים · יום ${DAY_LETTERS[now.getDay()]} ${now.getDate()}.${now.getMonth() + 1} · ${time}`;
+  return [head, '', ...items.map(i => `• ${i.name}: ${i.qty}`)].join('\n');
 }
 
 function readCache(key) {
@@ -31,7 +32,7 @@ function saveCache(key, items) {
 export default function ProteinCount() {
   const tenantId = useTenantId();
   const lsKey    = `fs_cache_${tenantId}_${DOC_ID}`;
-  const [items, setItems]           = useState(readCache(lsKey) || buildDefaults());
+  const [items, setItems]           = useState(readCache(lsKey) || []);
   const [addInput, setAddInput]     = useState('');
   const [showAdd, setShowAdd]       = useState(false);
   const [editing, setEditing]       = useState(false);
@@ -48,15 +49,9 @@ export default function ProteinCount() {
     const ref   = doc(db, 'tenants', tenantId, 'kitchen', DOC_ID);
     const unsub = onSnapshot(ref, snap => {
       if (snap.exists()) {
-        const data     = snap.data().data || [];
-        const fixedIds = new Set(FIXED_ITEMS.map(f => f.id));
-        const fixedFromDb = FIXED_ITEMS.map(f => {
-          const found = data.find(d => d.id === f.id);
-          return { ...f, qty: found ? found.qty : 0 };
-        });
-        const merged = [...fixedFromDb, ...data.filter(d => !fixedIds.has(d.id))];
-        setItems(merged);
-        saveCache(lsKey, merged);
+        const data = (snap.data().data || []).map(({ fixed, ...item }) => item);
+        setItems(data);
+        saveCache(lsKey, data);
       }
     }, err => console.error('[ProteinCount]', err.code));
     return () => unsub();
@@ -80,7 +75,7 @@ export default function ProteinCount() {
   function addItem() {
     const name = addInput.trim();
     if (!name) return;
-    persist([...itemsRef.current, { id: `custom_${Date.now()}`, name, qty: 0, fixed: false }]);
+    persist([...itemsRef.current, { id: `custom_${Date.now()}`, name, qty: 0 }]);
     setAddInput('');
     setShowAdd(false);
   }
@@ -110,21 +105,27 @@ export default function ProteinCount() {
   }
 
   function resetAll() {
+    vibrate();
     const before = Object.fromEntries(itemsRef.current.map(i => [i.id, i.qty]));
     persist(itemsRef.current.map(i => ({ ...i, qty: 0 })));
-    showUndo('כל הכמויות אופסו', () => {
+    showUndo('הספירה אופסה ליום חדש', () => {
       persist(itemsRef.current.map(i => (i.id in before ? { ...i, qty: before[i.id] } : i)));
     });
   }
 
   const total = items.reduce((sum, i) => sum + i.qty, 0);
 
+  function shareWhatsapp() {
+    vibrate();
+    window.open(`https://wa.me/?text=${encodeURIComponent(whatsappText(itemsRef.current))}`, '_blank', 'noopener');
+  }
+
   return (
     <div className="p-5 md:p-6 space-y-5 max-w-lg mx-auto" dir="rtl">
 
       <div className="flex items-center justify-between gap-3 px-1">
         <p className="text-body text-text-secondary">משותף לכל הצוות · בזמן אמת</p>
-        {items.some(i => !i.fixed) && (
+        {items.length > 0 && (
           <button
             onClick={() => setEditing(v => !v)}
             aria-pressed={editing}
@@ -151,7 +152,7 @@ export default function ProteinCount() {
           >
             <span className={`flex-1 min-w-0 text-lg font-medium ${item.qty > 0 ? 'text-text-primary' : 'text-text-secondary'}`}>{item.name}</span>
 
-            {editing && !item.fixed ? (
+            {editing ? (
               <button
                 onClick={() => deleteItem(item)}
                 aria-label={`מחק ${item.name}`}
@@ -212,17 +213,18 @@ export default function ProteinCount() {
         </Button>
       )}
 
-      {/* Reset — subtle; Undo brings the numbers back */}
-      <div className="flex justify-center pt-4">
-        <button
-          onClick={resetAll}
-          disabled={total === 0}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-base font-medium text-text-tertiary min-h-[48px] disabled:opacity-40"
-        >
-          <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
-          איפוס כל הכמויות
-        </button>
-      </div>
+      {/* Day reset + WhatsApp. Reset runs at once; Undo brings the numbers back. */}
+      {items.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 pt-2">
+          <Button variant="secondary" icon={RotateCcw} onClick={resetAll} disabled={total === 0}>
+            איפוס יום
+          </Button>
+          <Button variant="secondary" icon={Share2} onClick={shareWhatsapp}
+            style={{ background: 'rgba(37,211,102,0.14)', color: '#25D366', border: '1px solid rgba(37,211,102,0.35)' }}>
+            וואטסאפ
+          </Button>
+        </div>
+      )}
 
       <UndoToast toast={toast} onUndo={handleUndo} />
 
