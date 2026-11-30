@@ -51,6 +51,7 @@ export function WeekView({ week, me }) {
               {DAY_NAMES[d]} <span className="text-base font-normal text-text-tertiary tabular-nums">{shortDate(isoDay)}</span>
               {isToday && <span className="text-base font-normal text-text-secondary"> · היום</span>}
             </div>
+            {published.dayNotes?.[d] && <div className="text-lg font-medium" style={{ color: '#F59E0B' }}>{published.dayNotes[d]}</div>}
             {SCHEDULE_SHIFTS.map(sh => {
               const people = (shifts[sh.id] || []).sort((a, b) => stationOrder(a.station) - stationOrder(b.station) || a.n - b.n);
               const start = shiftStart(published.times, d, sh.id);

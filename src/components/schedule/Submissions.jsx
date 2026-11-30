@@ -21,7 +21,7 @@ export default function Submissions({ week, deadline }) {
         <Row key={chef.id} chef={chef} week={week} deadline={deadline} onOpen={data => setOpen({ chef, data })} />
       ))}
       <Sheet open={!!open} onClose={() => setOpen(null)} title={open ? `${open.chef.displayName} · ${weekLabel(week)}` : ''}>
-        {open && <Detail data={open.data} week={week} />}
+        {open && <SubmissionDetail data={open.data} week={week} />}
       </Sheet>
     </div>
   );
@@ -54,7 +54,7 @@ function Row({ chef, week, deadline, onOpen }) {
   );
 }
 
-function Detail({ data, week }) {
+export function SubmissionDetail({ data, week }) {
   const days = weekDays(week);
   return (
     <div className="space-y-4">

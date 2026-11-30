@@ -12,6 +12,7 @@ jest.mock('../../hooks/useFirestoreDoc', () => ({
     return [v, set, { loaded: true, error: null }];
   },
 }));
+jest.mock('../../utils/scheduleNotesApi', () => ({ readNotes: jest.fn() }));
 jest.mock('framer-motion', () => {
   const React = require('react');
   return {
@@ -162,4 +163,90 @@ test('a cook gets their own time and note, and both are published', () => {
   fireEvent.click(screen.getByRole('button', { name: 'קסם ברכה: יכול' }));
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'keshem' });
   expect(screen.getByText('יש שינויים שלא פורסמו')).toBeInTheDocument();
+});
+
+test('notes are read, approved, and the late cook gets their time', async () => {
+  const { readNotes } = require('../../utils/scheduleNotesApi');
+  readNotes.mockResolvedValue({ rules: [{ chefId: 'ofek', type: 'arrive', days: [0], shifts: ['morning'], time: '10:00', station: '' }], unclear: [] });
+  const noted = { ...availability, ofek: { ...availability.ofek, note: 'רק מ-10' } };
+  render(<ScheduleBoard week={WEEK} template={template} profiles={profiles} availability={noted} availabilityLoaded />);
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+  const approve = await screen.findByRole('button', { name: 'שבץ לפי זה' });
+  expect(draft()).toEqual({}); // nothing is placed before approval
+  fireEvent.click(approve);
+  expect(draft()['0-morning-hot-0']).toMatchObject({ chefId: 'ofek', time: '10:00' });
+
+  // The same note is not read again
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+  expect(readNotes).toHaveBeenCalledTimes(1);
+
+  fireEvent.dragStart(screen.getByRole('button', { name: /פס חם: אופק/ }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: /פס קר: קסם ברכה/ }), { dataTransfer: dt() });
+  expect(draft()['0-morning-cold-0']).toMatchObject({ chefId: 'ofek', time: '10:00' }); // same shift, still applies
+});
+
+test('when the notes cannot be read, the board can still be filled', async () => {
+  require('../../utils/scheduleNotesApi').readNotes.mockRejectedValue(new Error('x'));
+  const noted = { ...availability, ofek: { ...availability.ofek, note: 'משהו' } };
+  render(<ScheduleBoard week={WEEK} template={template} profiles={profiles} availability={noted} availabilityLoaded />);
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'שיבוץ בלי ההערות' }));
+  expect(draft()['0-morning-hot-0']).toMatchObject({ chefId: 'ofek' });
+});
+
+test('missing slots are marked after auto-assign; trainee is folded and not counted', () => {
+  const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1, trainee: 1, air: 1 } } : d)) };
+  render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
+  expect(screen.queryByRole('button', { name: /התלמדות פס קר: / })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+  expect(screen.getByRole('button', { name: 'פס אוויר: חסר' })).toBeInTheDocument();
+  expect(screen.getByText(/^חסרות/, { selector: 'p' }).textContent).toBe('חסרות 1: אוויר א׳ בוקר.');
+  fireEvent.click(screen.getByRole('button', { name: 'התלמדות פס קר' }));
+  expect(screen.getByRole('button', { name: 'התלמדות פס קר: ריק' })).toBeInTheDocument();
+});
+
+test('tap a cook name: what they submitted, with the note', () => {
+  const noted = { ...availability, ofek: { ...availability.ofek, wanted: 3, note: 'ערבים רק מ-4:30' } };
+  render(<ScheduleBoard week={WEEK} template={template} profiles={profiles} availability={noted} availabilityLoaded />);
+  fireEvent.click(screen.getByRole('button', { name: /^אופק.*0\/6/ }));
+  const sheet = screen.getByRole('dialog');
+  expect(sheet).toHaveTextContent('בוקר: מעדיף');
+  expect(sheet).toHaveTextContent('3 משמרות');
+  expect(sheet).toHaveTextContent('הערה: ערבים רק מ-4:30');
+});
+
+test('dragging to another shift drops the time that came from the note', () => {
+  const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1 }, evening: { hot: 1 } } : d)) };
+  mockStore[`draft_${WEEK}`] = { assignments: { '0-morning-hot-0': { chefId: 'ofek', time: '10:00', timeFromNote: true } } };
+  render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
+  fireEvent.dragStart(screen.getByRole('button', { name: 'פס חם: אופק' }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: 'פס חם: ריק' }), { dataTransfer: dt() });
+  expect(draft()['0-evening-hot-0']).toEqual({ chefId: 'ofek' });
+});
+
+test('computer table: trainee is last and folded', () => {
+  const original = window.matchMedia;
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1, trainee: 1 }, evening: { hot: 1 } } : d)) };
+  render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
+  const fold = screen.getByRole('button', { name: 'התלמדות פס קר' });
+  expect(fold).toHaveAttribute('aria-expanded', 'false');
+  const evening = screen.getAllByText('משמרת ערב')[0];
+  expect(evening.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /התלמדות פס קר: / })).toBeNull();
+  fireEvent.click(fold);
+  expect(screen.getByRole('button', { name: 'התלמדות פס קר: ריק' })).toBeInTheDocument();
+  window.matchMedia = original;
+});
+
+test('write a note on a day: it is published to the cooks', () => {
+  renderBoard();
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'אופק: מעדיף' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פרסום הסידור' }));
+  fireEvent.click(screen.getByRole('button', { name: 'הערה ליום שלישי' }));
+  fireEvent.change(screen.getByLabelText(/הערה ליום הזה/), { target: { value: 'אירוע ראמן' } });
+  fireEvent.click(screen.getByRole('button', { name: 'שמירה' }));
+  fireEvent.click(screen.getByRole('button', { name: 'עדכון הסידור' }));
+  expect(mockStore[`schedule_published_${WEEK}`].dayNotes).toEqual({ 2: 'אירוע ראמן' });
 });

@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare } from 'lucide-react';
+import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare, ChevronDown, Plus } from 'lucide-react';
 import { Button, Sheet, SkeletonList } from '../ui';
 import { UndoToast } from '../PrepCelebrations';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
 import {
   SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATIONS, SCHEDULE_STATION_INFO, DAY_NAMES, AVAIL, ADMIN_DOCS, PUBLIC_DOCS,
-  weekDays, shortDate, iso, shiftKey, shiftStart, slotStart, defaultStart, fmtTime, STATION_STARTS,
+  weekDays, weekLabel, shortDate, iso, shiftKey, shiftStart, slotStart, defaultStart, fmtTime, STATION_STARTS, OPTIONAL_STATIONS, DAY_LETTERS,
 } from '../../data/schedule';
-import { allSlots, autoAssign, blockReason, availabilityOf, countFor, scheduleWarnings, publishedSlots, publishedDetails } from '../../utils/scheduler';
+import { allSlots, autoAssign, blockReason, availabilityOf, countFor, scheduleWarnings, publishedSlots, publishedDetails, applyRules, withNoteDetails } from '../../utils/scheduler';
+import { collectNotes, notesChanged, activeRules, ruleId } from '../../utils/scheduleNotes';
+import { readNotes } from '../../utils/scheduleNotesApi';
+import NotesReview from './NotesReview';
+import { SubmissionDetail } from './Submissions';
 import { StationDot } from './parts';
 
 const TOAST_MS = 5000;
@@ -27,6 +31,9 @@ function useIsWide() {
   return wide;
 }
 const nameOf = id => SCHEDULE_CHEFS.find(c => c.id === id)?.displayName || id;
+const isRequired = slot => !OPTIONAL_STATIONS.includes(slot.station);
+// "אוויר ב׳ ערב"
+const missingName = slot => `${SCHEDULE_STATION_INFO[slot.station].name.replace('פס ', '')} ${DAY_LETTERS[slot.day]} ${SCHEDULE_SHIFTS.find(s => s.id === slot.shift).short}`;
 
 // לוח שיבוץ: tap a slot, then pick a cook from the list (colored by what each cook submitted).
 // On a computer a cook can also be dragged from the top row, or from slot to slot.
@@ -46,7 +53,17 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     const all = draft?.assignments || {};
     return Object.fromEntries(slots.filter(s => all[s.key]).map(s => [s.key, all[s.key]]));
   }, [draft, slots]);
-  const ctx = useMemo(() => ({ profiles, availability, assignments }), [profiles, availability, assignments]);
+  const times = useMemo(() => draft?.times || {}, [draft]);
+  // Free-text notes, and the rules the managers approved from them
+  const notes = useMemo(() => collectNotes(profiles, availability), [profiles, availability]);
+  const stored = draft?.noteRules;
+  const rules = useMemo(() => activeRules(notes, stored), [notes, stored]);
+  const [review, setReview] = useState(null); // the "what I understood" sheet
+  const readRef = useRef(0); // drops a reading that finishes after the sheet was closed
+  const closeReview = () => { readRef.current += 1; setReview(null); };
+  const [cookId, setCookId] = useState(null); // cook whose submission is open
+  const [noteDay, setNoteDay] = useState(null); // day index whose note is being written
+  const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times }), [profiles, availability, assignments, rules, times]);
   const autoCount = slots.filter(s => assignments[s.key]?.auto).length;
 
   const showToast = useCallback((text, undo) => {
@@ -60,31 +77,44 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     setToast(null);
   }
 
-  const times = useMemo(() => draft?.times || {}, [draft]);
   const save = next => setDraft(prev => ({ ...(prev || {}), assignments: next, updatedAt: new Date().toISOString() }));
   // Arrival time of one shift on one day (empty = back to the usual time)
   function saveTime(key, value) {
     const [d, shift] = key.split('-');
     const next = { ...times };
     if (!value || value === defaultStart(shift)) delete next[key]; else next[key] = value;
-    setDraft(prev => ({ ...(prev || {}), times: next, updatedAt: new Date().toISOString() }));
+    setDraft(prev => ({ ...(prev || {}), times: next, assignments: applyRules(assignments, slots, rules, next), updatedAt: new Date().toISOString() }));
     showToast(`${DAY_NAMES[Number(d)]} ${SCHEDULE_SHIFTS.find(s => s.id === shift).short}: הגעה ב-${fmtTime(next[key] || defaultStart(shift))}`);
+  }
+  // A note about the whole day (event, closing early). Cooks see it once published.
+  const dayNotes = useMemo(() => draft?.dayNotes || {}, [draft]);
+  function saveDayNote(d, text) {
+    const next = { ...dayNotes };
+    if (text) next[d] = text; else delete next[d];
+    setDraft(prev => ({ ...(prev || {}), dayNotes: next, updatedAt: new Date().toISOString() }));
+    showToast(text ? `ההערה ליום ${DAY_NAMES[d]} נשמרה` : `ההערה ליום ${DAY_NAMES[d]} הוסרה`);
   }
   // A cook's own arrival time and note in one slot
   function saveDetails(slot, { time, note }) {
     const a = assignments[slot.key];
     if (!a) return;
     const next = { ...a };
-    if (time && time !== slotStart(times, slot.day, slot.shift, slot.station)) next.time = time; else delete next.time;
+    const start = slotStart(times, slot.day, slot.shift, slot.station);
+    // Changing a value that came from the cook's note makes it the manager's own
+    if (a.timeFromNote && time !== a.time) { delete next.timeFromNote; next.manualTime = true; }
+    if (a.noteFromNote && note !== a.note) { delete next.noteFromNote; next.manualNote = true; }
+    if (time && time !== start) next.time = time; else delete next.time;
     if (note) next.note = note; else delete next.note;
     save({ ...assignments, [slot.key]: next });
     showToast(`נשמר ל${nameOf(a.chefId)}`);
   }
-  // Change the board and offer to undo it
-  function change(next, text) {
+  // Change the board and offer to undo it. `extra` are other fields of the draft that change with it.
+  function change(next, text, extra = {}) {
     const before = assignments;
-    save(next);
-    showToast(text, () => save(before));
+    const beforeExtra = Object.fromEntries(Object.keys(extra).map(k => [k, draft?.[k] ?? false]));
+    const write = (a, more) => setDraft(prev => ({ ...(prev || {}), ...more, assignments: a, updatedAt: new Date().toISOString() }));
+    write(next, extra);
+    showToast(text, () => write(before, beforeExtra));
   }
 
   // Put chefId in slot (fromKey: the slot they are moved out of). Placing against a rule is allowed, with undo.
@@ -94,7 +124,12 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     const moved = fromKey ? assignments[fromKey] : null;
     if (fromKey) delete next[fromKey];
     const why = blockReason(chefId, slot, { ...ctx, assignments: next });
-    next[slot.key] = { chefId, ...(moved?.time ? { time: moved.time } : {}), ...(moved?.note ? { note: moved.note } : {}) };
+    // A time or note that came from the cook's note belongs to the old slot, so it is worked out again
+    next[slot.key] = withNoteDetails({
+      chefId,
+      ...(moved?.time && !moved.timeFromNote ? { time: moved.time } : {}),
+      ...(moved?.note && !moved.noteFromNote ? { note: moved.note } : {}),
+    }, slot, rules, times);
     const prev = assignments[slot.key];
     if (why) change(next, `${nameOf(chefId)} שובץ למרות: ${why}`);
     else if (prev && prev.chefId !== chefId) change(next, `${nameOf(chefId)} במקום ${nameOf(prev.chefId)}`);
@@ -128,14 +163,43 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     place(slot, d.chefId, d.fromKey);
   }
 
-  function runAuto() {
+  // Fill the empty slots with these rules. noteRules: what to keep with the draft, when it was just approved.
+  function fill(useRules, noteRules, suffix = '') {
     const inSchedule = Object.fromEntries(
       SCHEDULE_CHEFS.filter(c => profiles[c.id]).map(c => [c.id, profiles[c.id]]),
     );
-    const { assignments: next, filled, unfilled } = autoAssign({ template, assignments, profiles: inSchedule, availability });
-    if (!filled) { showToast(unfilled.length ? 'לא נמצא טבח מתאים למשבצות הריקות' : 'אין משבצות ריקות'); return; }
-    change(next, `שובצו ${filled} משבצות${unfilled.length ? `, ${unfilled.length} נשארו ריקות` : ''}`);
+    const current = applyRules(assignments, slots, useRules, times);
+    const { assignments: next, filled, unfilled } = autoAssign({ template, assignments: current, profiles: inSchedule, availability, rules: useRules, times });
+    const missing = unfilled.filter(isRequired).length;
+    const text = filled ? `שובצו ${filled} משבצות${missing ? `, ${missing} חסרות` : ''}`
+      : missing ? 'לא נמצא טבח מתאים למשבצות הריקות' : 'אין משבצות ריקות';
+    change(next, text + suffix, { autoRan: true, ...(noteRules ? { noteRules } : {}) });
   }
+  // Ask the model to read the notes, then show what it understood. Nothing is placed before approval.
+  async function read() {
+    const id = ++readRef.current;
+    setReview({ mode: 'fill', loading: true });
+    try {
+      const result = await readNotes(notes);
+      if (id !== readRef.current) return;
+      const off = new Set((stored?.rules || []).filter(r => r.off).map(ruleId));
+      setReview({ mode: 'fill', notes, unclear: result.unclear, rules: result.rules.map(r => (off.has(ruleId(r)) ? { ...r, off: true } : r)) });
+    } catch (_) {
+      if (id === readRef.current) setReview({ mode: 'fill', error: true });
+    }
+  }
+  function runAuto() {
+    if (notesChanged(notes, stored)) read();
+    else fill(rules);
+  }
+  function confirmReview() {
+    const noteRules = { notes: review.notes, rules: review.rules, unclear: review.unclear };
+    const useRules = activeRules(notes, noteRules);
+    if (review.mode === 'fill') fill(useRules, noteRules);
+    else change(applyRules(assignments, slots, useRules, times), 'הכללים מההערות עודכנו', { noteRules });
+    closeReview();
+  }
+  const toggleRule = i => setReview(v => ({ ...v, rules: v.rules.map((r, n) => (n === i ? { ...r, off: !r.off } : r)) }));
   function approveAll() {
     // eslint-disable-next-line no-unused-vars
     const next = Object.fromEntries(Object.entries(assignments).map(([k, a]) => { if (!a?.auto) return [k, a]; const { auto, reason, ...rest } = a; return [k, rest]; }));
@@ -143,15 +207,18 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   }
   function clearAll() {
     const n = Object.keys(assignments).length;
-    change({}, `הלוח נוקה (${n} משבצות)`);
+    change({}, `הלוח נוקה (${n} משבצות)`, { autoRan: false });
   }
   function clearAuto() {
     const next = Object.fromEntries(Object.entries(assignments).filter(([, a]) => !a?.auto));
-    change(next, `${autoCount} הצעות נמחקו`);
+    change(next, `${autoCount} הצעות נמחקו`, { autoRan: false });
   }
 
-  const warnings = useMemo(() => scheduleWarnings({ template, assignments, profiles, availability, chefName: nameOf }), [template, assignments, profiles, availability]);
-  const emptyCount = slots.filter(s => !assignments[s.key]).length;
+  const warnings = useMemo(() => scheduleWarnings({ template, assignments, profiles, availability, rules, times, chefName: nameOf }), [template, assignments, profiles, availability, rules, times]);
+  // Trainee slots may stay empty, so they are never counted as missing
+  const empty = slots.filter(s => !assignments[s.key] && isRequired(s));
+  const emptyCount = empty.length;
+  const marked = draft?.autoRan ? empty : [];
   const problems = warnings.filter(w => !(w.level === 'warn' && w.key));
 
   // Publish what is on the board (approved placements only) so cooks see it
@@ -159,10 +226,10 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const detailsToPublish = publishedDetails(assignments);
   const same = (x, y) => JSON.stringify(x || {}) === JSON.stringify(y || {});
   const changedSincePublish = !!published
-    && (!same(published.slots, toPublish) || !same(published.details, detailsToPublish) || !same(published.times, times));
+    && (!same(published.slots, toPublish) || !same(published.details, detailsToPublish) || !same(published.times, times) || !same(published.dayNotes, dayNotes));
   function publish() {
     const before = published;
-    setPublished({ week, slots: toPublish, details: detailsToPublish, times, publishedAt: new Date().toISOString() });
+    setPublished({ week, slots: toPublish, details: detailsToPublish, times, dayNotes, publishedAt: new Date().toISOString() });
     const n = Object.keys(toPublish).length;
     showToast(`${before ? 'הסידור עודכן' : 'הסידור פורסם'}: ${n} משמרות${emptyCount ? `, ${emptyCount} ריקות` : ''}`, () => setPublished(before));
   }
@@ -174,60 +241,70 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const openSlotObj = openKey ? slots.find(sl => sl.key === openKey) : null;
   const submitted = SCHEDULE_CHEFS.filter(c => availability[c.id]).length;
   const slotFor = (slot, compact) => (
-    <Slot key={slot.key} slot={slot} a={assignments[slot.key]} start={slotStart(times, slot.day, slot.shift, slot.station)} selected={dragging} ctx={ctx} compact={compact} onTap={() => setOpenKey(slot.key)}
+    <Slot key={slot.key} slot={slot} missing={!!draft?.autoRan && !assignments[slot.key] && isRequired(slot)} a={assignments[slot.key]} start={slotStart(times, slot.day, slot.shift, slot.station)} selected={dragging} ctx={ctx} compact={compact} onTap={() => setOpenKey(slot.key)}
       onDragStart={e => dragStart(e, assignments[slot.key].chefId, slot.key)} onDragEnd={dragEnd} onDrop={() => drop(slot)} />
+  );
+
+  // On a computer the actions sit beside the table, on a phone above the days
+  const actions = (
+    <div className={wide ? 'flex flex-col gap-2 items-stretch' : 'flex flex-wrap gap-2'}>
+      <Button variant="secondary" size="sm" icon={Wand2} onClick={runAuto}>שיבוץ אוטומטי</Button>
+      {autoCount > 0 && <Button variant="secondary" size="sm" icon={CheckCheck} onClick={approveAll}>אישור {autoCount} הצעות</Button>}
+      {autoCount > 0 && <Button variant="ghost" size="sm" icon={X} onClick={clearAuto}>מחיקת הצעות</Button>}
+      {stored && notes.length > 0 && <Button variant="ghost" size="sm" icon={MessageSquare} onClick={() => setReview({ mode: 'edit', ...stored })}>כללים מההערות</Button>}
+      {Object.keys(assignments).length > 0 && <Button variant="ghost" size="sm" icon={Eraser} onClick={clearAll}>ניקוי הלוח</Button>}
+    </div>
   );
 
   return (
     <div className="space-y-4">
-      {/* Cooks and actions: one row on a computer */}
-      <div className="space-y-4 lg:space-y-0 lg:flex lg:items-start lg:justify-between lg:gap-6">
-      {/* Cooks: shifts so far. On a computer, drag a name onto a slot. */}
+      {/* Cooks: shifts so far, across the full width. On a computer, drag a name onto a slot. */}
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
           {SCHEDULE_CHEFS.map(c => {
             const sent = !!availability[c.id];
             return (
-              <div
+              <button
+                type="button"
                 key={c.id}
+                onClick={() => setCookId(c.id)}
                 draggable
                 onDragStart={e => dragStart(e, c.id)}
                 onDragEnd={dragEnd}
-                className="min-h-[44px] px-3 rounded-xl flex items-center gap-2 text-base font-semibold md:cursor-grab"
+                className="min-h-[48px] px-3 rounded-xl flex items-center gap-2 text-base font-semibold cursor-pointer"
                 style={{ background: 'var(--bg-card-solid)', color: sent ? '#fff' : 'var(--text-2)', border: '1px solid var(--border)' }}
               >
                 {c.displayName}
                 <span className="tabular-nums font-medium" style={{ opacity: 0.7 }}>
                   {sent ? `${countFor(assignments, c.id)}/${profiles[c.id]?.max ?? 6}` : 'לא הגיש'}
                 </span>
-              </div>
+                {availability[c.id]?.note && <MessageSquare size={15} strokeWidth={2} aria-label="יש הערה" style={{ color: '#F59E0B' }} />}
+              </button>
             );
           })}
         </div>
         <p className="text-base text-text-secondary">
-          לוחצים על משבצת ובוחרים טבח מהרשימה (במחשב אפשר גם לגרור). הגישו <span className="tabular-nums">{submitted}</span> מתוך <span className="tabular-nums">{SCHEDULE_CHEFS.length}</span>.
+          לוחצים על שם כדי לראות מה הוגש. לוחצים על משבצת ובוחרים טבח מהרשימה (במחשב אפשר גם לגרור). הגישו <span className="tabular-nums">{submitted}</span> מתוך <span className="tabular-nums">{SCHEDULE_CHEFS.length}</span>.
         </p>
       </div>
 
-      {/* Actions */}
-      <div className="flex flex-wrap gap-2 lg:flex-shrink-0 lg:justify-end">
-        <Button variant="secondary" size="sm" icon={Wand2} onClick={runAuto}>שיבוץ אוטומטי</Button>
-        {autoCount > 0 && <Button variant="secondary" size="sm" icon={CheckCheck} onClick={approveAll}>אישור {autoCount} הצעות</Button>}
-        {autoCount > 0 && <Button variant="ghost" size="sm" icon={X} onClick={clearAuto}>מחיקת הצעות</Button>}
-        {Object.keys(assignments).length > 0 && <Button variant="ghost" size="sm" icon={Eraser} onClick={clearAll}>ניקוי הלוח</Button>}
-      </div>
-      </div>
+      {!wide && actions}
 
       {wide ? (
         <div className="grid gap-4 items-start" style={{ gridTemplateColumns: 'minmax(0,1fr) 300px' }}>
-          <WeekGrid days={days} slots={slots} times={times} onTime={setTimeKey} renderSlot={slot => slotFor(slot, true)} />
+          <WeekGrid days={days} slots={slots} assignments={assignments} dayNotes={dayNotes} onDayNote={setNoteDay} times={times} onTime={setTimeKey} renderSlot={slot => slotFor(slot, true)} />
           <div className="space-y-4">
+            {actions}
             {/* Checks */}
             <div className="rounded-xl px-5 py-4 space-y-2" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
               <div className="text-h3 text-text-primary">בדיקות</div>
               <p className="text-base text-text-secondary">
                 {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
               </p>
+              {marked.length > 0 && (
+                <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
+              )}
+              {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
               {problems.length === 0
                 ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
                 : problems.map((w, i) => (
@@ -263,8 +340,9 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
         {days.map((isoDay, d) => (
           <div key={isoDay} className="rounded-xl px-4 py-4 space-y-3" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
             <div className="text-h3 text-text-primary">{DAY_NAMES[d]} <span className="text-base font-normal text-text-tertiary tabular-nums">{shortDate(isoDay)}</span></div>
+            <DayNoteButton day={d} text={dayNotes[d]} onTap={setNoteDay} />
             {SCHEDULE_SHIFTS.map(sh => {
-              const shiftSlots = slots.filter(s => s.day === d && s.shift === sh.id);
+              const shiftSlots = slots.filter(s => s.day === d && s.shift === sh.id && s.station !== 'trainee');
               if (!shiftSlots.length) return null;
               return (
                 <div key={sh.id} className="space-y-2">
@@ -278,6 +356,20 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
                 </div>
               );
             })}
+            {slots.some(s => s.day === d && s.station === 'trainee') && (
+              <TraineeFold count={slots.filter(s => s.day === d && s.station === 'trainee' && assignments[s.key]).length}>
+                {SCHEDULE_SHIFTS.map(sh => {
+                  const trainees = slots.filter(s => s.day === d && s.shift === sh.id && s.station === 'trainee');
+                  if (!trainees.length) return null;
+                  return (
+                    <div key={sh.id} className="space-y-2">
+                      <span className="text-base text-text-secondary">{sh.name}</span>
+                      <div className="grid grid-cols-4 gap-2">{trainees.map(s => slotFor(s, false))}</div>
+                    </div>
+                  );
+                })}
+              </TraineeFold>
+            )}
           </div>
         ))}
 
@@ -287,6 +379,10 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
           <p className="text-base text-text-secondary">
             {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
           </p>
+          {marked.length > 0 && (
+            <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
+          )}
+          {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
           {problems.length === 0
             ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
             : problems.map((w, i) => (
@@ -342,6 +438,27 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
           />
         )}
       </Sheet>
+      <Sheet open={noteDay !== null} onClose={() => setNoteDay(null)} title={noteDay !== null ? `${DAY_NAMES[noteDay]} ${shortDate(days[noteDay])}` : ''}>
+        {noteDay !== null && (
+          <DayNoteEditor key={noteDay} value={dayNotes[noteDay] || ''} onSave={v => { saveDayNote(noteDay, v); setNoteDay(null); }} />
+        )}
+      </Sheet>
+      <Sheet open={!!cookId} onClose={() => setCookId(null)} title={cookId ? `${nameOf(cookId)} · ${weekLabel(week)}` : ''}>
+        {cookId && (
+          <div className="space-y-4">
+            {availability[cookId]
+              ? <SubmissionDetail data={availability[cookId]} week={week} />
+              : <p className="text-lg" style={{ color: '#F59E0B' }}>עוד לא הגיש משמרות לשבוע הזה.</p>}
+            {profiles[cookId]?.note && <p className="text-lg text-text-secondary">הערה לשיבוץ (שלכם): {profiles[cookId].note}</p>}
+          </div>
+        )}
+      </Sheet>
+      <Sheet open={!!review} onClose={closeReview} title="מה הבנתי מההערות">
+        {review && (
+          <NotesReview review={review} confirmLabel={review.mode === 'fill' ? 'שבץ לפי זה' : 'שמירה'} onToggle={toggleRule} onConfirm={confirmReview}
+            onSkip={() => { fill(rules, undefined, ' · ההערות לא נקראו'); closeReview(); }} />
+        )}
+      </Sheet>
       <UndoToast toast={toast} onUndo={handleUndo} />
     </div>
   );
@@ -379,6 +496,34 @@ function ShiftTimeEditor({ value, usual, onSave }) {
   );
 }
 
+function DayNoteButton({ day, text, onTap, compact }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onTap(day)}
+      aria-label={`הערה ליום ${DAY_NAMES[day]}${text ? `: ${text}` : ''}`}
+      className={`${compact ? 'min-h-[32px] w-full justify-center text-sm mt-1' : 'min-h-[48px] w-full px-3 text-base'} rounded-lg flex items-center gap-1.5 min-w-0 transition-opacity active:opacity-70`}
+      style={{ background: text ? 'rgba(245,158,11,0.10)' : 'transparent', border: `1px ${text ? 'solid #F59E0B' : 'dashed var(--border)'}`, color: text ? '#F59E0B' : 'var(--text-2)' }}
+    >
+      {!text && <Plus size={compact ? 13 : 16} strokeWidth={1.75} className="flex-shrink-0" />}
+      <span className="break-words min-w-0">{text || (compact ? 'הערה' : 'הערה ליום')}</span>
+    </button>
+  );
+}
+
+function DayNoteEditor({ value, onSave }) {
+  const [v, setV] = useState(value);
+  return (
+    <div className="space-y-3">
+      <label htmlFor="day-note" className="text-label text-text-secondary block">הערה ליום הזה. הטבחים יראו אותה אחרי הפרסום.</label>
+      <input id="day-note" type="text" maxLength={100} value={v} onChange={e => setV(e.target.value)} placeholder="למשל: אירוע ראמן, סוגרים ב-20:00"
+        className="w-full min-h-[56px] px-4 rounded-2xl text-lg text-text-primary placeholder:text-text-tertiary outline-none" style={INPUT_STYLE} />
+      <Button fullWidth onClick={() => onSave(v.trim())} disabled={v.trim() === value}>שמירה</Button>
+      {value && <Button variant="ghost" fullWidth size="sm" onClick={() => onSave('')}>הסרת ההערה</Button>}
+    </div>
+  );
+}
+
 // A cook's own arrival time and note for this slot
 function SlotDetails({ current, start, onSave }) {
   const [time, setTime] = useState(current.time || start);
@@ -401,9 +546,10 @@ function SlotDetails({ current, start, onSave }) {
   );
 }
 
-function Slot({ slot, a, start, selected, ctx, compact, onTap, onDragStart, onDragEnd, onDrop }) {
+function Slot({ slot, missing, a, start, selected, ctx, compact, onTap, onDragStart, onDragEnd, onDrop }) {
   const info = SCHEDULE_STATION_INFO[slot.station];
   let style = { background: 'var(--bg-inset)', border: '1px dashed var(--border-strong, rgba(255,255,255,0.18))', color: 'var(--text-dis)' };
+  if (missing) style = { background: 'rgba(248,113,113,0.14)', border: '2px solid #F87171', color: '#F87171' };
   if (a) style = a.auto
     ? { background: 'rgba(245,158,11,0.10)', border: '1.5px dashed #F59E0B', color: '#fff' }
     : { background: 'var(--bg-elevated, #272727)', border: '1px solid var(--border-strong, rgba(255,255,255,0.18))', color: '#fff' };
@@ -420,7 +566,7 @@ function Slot({ slot, a, start, selected, ctx, compact, onTap, onDragStart, onDr
     }
   }
 
-  const who = a ? (compact ? nameOf(a.chefId).split(' ')[0] : nameOf(a.chefId)) : 'ריק';
+  const who = a ? (compact ? nameOf(a.chefId).split(' ')[0] : nameOf(a.chefId)) : missing ? 'חסר' : 'ריק';
   return (
     <button
       type="button"
@@ -431,7 +577,7 @@ function Slot({ slot, a, start, selected, ctx, compact, onTap, onDragStart, onDr
       onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
       onDrop={e => { e.preventDefault(); onDrop(); }}
       title={[a?.time && a.time !== start ? `הגעה ${fmtTime(a.time)}` : '', a?.note, a?.reason].filter(Boolean).join(' · ') || undefined}
-      aria-label={`${info.name}: ${a ? nameOf(a.chefId) : 'ריק'}${a?.auto ? ' (הצעה)' : ''}`}
+      aria-label={`${info.name}: ${a ? nameOf(a.chefId) : missing ? 'חסר' : 'ריק'}${a?.auto ? ' (הצעה)' : ''}`}
       className={`${compact ? 'min-h-[40px] w-full' : 'min-h-[60px]'} px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-opacity duration-150 min-w-0`}
       style={{ ...style, opacity: dim ? 0.35 : 1 }}
     >
@@ -454,7 +600,7 @@ function stamp(isoTime) {
 }
 
 // The whole week in one table: days across, each shift's stations down the side.
-function WeekGrid({ days, slots, times, onTime, renderSlot }) {
+function WeekGrid({ days, slots, assignments, dayNotes, onDayNote, times, onTime, renderSlot }) {
   const cols = { gridTemplateColumns: '92px repeat(7, minmax(0, 1fr))' };
   const todayIso = iso(new Date());
   return (
@@ -465,11 +611,12 @@ function WeekGrid({ days, slots, times, onTime, renderSlot }) {
           <div key={isoDay} className="text-center pb-1">
             <div className="text-base font-semibold" style={{ color: isoDay === todayIso ? '#5ee3a8' : undefined }}>{DAY_NAMES[d]}</div>
             <div className="text-sm text-text-tertiary tabular-nums">{shortDate(isoDay)}</div>
+            <DayNoteButton day={d} text={dayNotes[d]} onTap={onDayNote} compact />
           </div>
         ))}
       </div>
       {SCHEDULE_SHIFTS.map(sh => {
-        const stations = SCHEDULE_STATIONS.filter(st => slots.some(s => s.shift === sh.id && s.station === st));
+        const stations = SCHEDULE_STATIONS.filter(st => st !== 'trainee' && slots.some(s => s.shift === sh.id && s.station === st));
         if (!stations.length) return null;
         return (
           <div key={sh.id} className="space-y-1 pt-2" style={{ borderTop: '1px solid var(--border)' }}>
@@ -496,6 +643,40 @@ function WeekGrid({ days, slots, times, onTime, renderSlot }) {
           </div>
         );
       })}
+      {slots.some(s => s.station === 'trainee') && (
+        <TraineeFold count={slots.filter(s => s.station === 'trainee' && assignments[s.key]).length}>
+          {SCHEDULE_SHIFTS.map(sh => {
+            if (!slots.some(s => s.shift === sh.id && s.station === 'trainee')) return null;
+            return (
+              <div key={sh.id} className="grid gap-1.5" style={cols}>
+                <div className="flex items-center gap-1.5 text-sm text-text-secondary min-w-0">
+                  <StationDot station="trainee" size={8} /><span className="truncate">{sh.name}</span>
+                </div>
+                {days.map((isoDay, d) => (
+                  <div key={isoDay} className="flex flex-col gap-1 min-w-0">
+                    {slots.filter(s => s.day === d && s.shift === sh.id && s.station === 'trainee').map(renderSlot)}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </TraineeFold>
+      )}
+    </div>
+  );
+}
+
+// Trainee slots sit at the end, closed until tapped; the title says how many are placed.
+function TraineeFold({ count, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-2 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open}
+        className="w-full min-h-[48px] flex items-center justify-between gap-2 text-base text-text-secondary">
+        <span>{SCHEDULE_STATION_INFO.trainee.name}{count > 0 && <span className="tabular-nums"> ({count})</span>}</span>
+        <ChevronDown size={20} strokeWidth={1.75} className="transition-transform duration-150" style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
+      </button>
+      {open && children}
     </div>
   );
 }

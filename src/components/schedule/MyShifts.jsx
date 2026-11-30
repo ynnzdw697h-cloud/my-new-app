@@ -36,7 +36,7 @@ function MyShiftsCard({ chefId, onNavigate }) {
     const days = weekDays(week);
     return shiftsOf(pub.slots, chefId).map(s => {
       const detail = pub.details?.[slotKey(s.day, s.shift, s.station, s.n)] || {};
-      return { ...s, date: days[s.day], time: detail.time || slotStart(pub.times, s.day, s.shift, s.station), note: detail.note };
+      return { ...s, date: days[s.day], time: detail.time || slotStart(pub.times, s.day, s.shift, s.station), note: detail.note, dayNote: pub.dayNotes?.[s.day] };
     }).filter(s => s.date >= today);
   });
   const rows = upcoming.slice(0, MAX_ROWS);
@@ -65,6 +65,7 @@ function MyShiftsCard({ chefId, onNavigate }) {
                 <span className="tabular-nums font-medium" style={{ color: s.time !== defaultSlotStart(s.shift, s.station) ? '#F59E0B' : 'var(--text-2)' }}>{fmtTime(s.time)}</span>
                 <span className="mr-auto flex items-center gap-1.5 text-base text-text-secondary"><StationDot station={s.station} size={8} />{info.name}</span>
               </div>
+              {s.dayNote && <div className="text-base font-medium" style={{ color: '#F59E0B' }}>{s.dayNote}</div>}
               {s.note && <div className="text-base truncate" style={{ color: '#F59E0B' }}>{s.note}</div>}
               {s.mates.length > 0 && <div className="text-base text-text-secondary truncate">עם {s.mates.map(nameOf).join(', ')}</div>}
             </div>
