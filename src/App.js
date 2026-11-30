@@ -9,6 +9,7 @@ import { TenantProvider } from './context/TenantContext';
 import { DEFAULT_TENANT_ID } from './data/tenants';
 import LoginFlow from './components/LoginFlow';
 import BottomNav from './components/BottomNav';
+import Clock from './components/Clock';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
 import PrepChecklist, { dueInfo, minutesNow } from './components/PrepChecklist';
@@ -195,7 +196,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
     <button
       onClick={() => setStationOpen(true)}
       aria-label={`${user}, ${st.name}. החלפת פס`}
-      className="flex items-center gap-2 rounded-2xl px-3 min-h-[48px] transition-colors duration-150 active:bg-white/10"
+      className="flex items-center gap-2 max-[399px]:gap-1.5 rounded-2xl px-3 max-[399px]:px-2 min-h-[48px] transition-colors duration-150 active:bg-white/10"
       style={{ background: st.color + '18', border: `1px solid ${st.color}35` }}
     >
       <div style={{ width: 8, height: 8, borderRadius: '50%', background: st.color, flexShrink: 0 }} />
@@ -332,7 +333,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
           >
             {isDashboard && <Utensils size={16} style={{ color: 'rgba(255,255,255,0.4)', marginLeft: '8px' }} strokeWidth={1.5} />}
             <span className="text-h3 text-text-primary">{PAGE_TITLES[view]}</span>
-            <div className="mr-auto flex items-center gap-2">{searchButton}{userChip}</div>
+            <div className="mr-auto flex items-center gap-2"><Clock />{searchButton}{userChip}</div>
           </header>
           <main className="flex-1 overflow-y-auto">
             {contentArea}
@@ -350,7 +351,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
 
       {/* ── Top header ── */}
       <header
-        className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5"
+        className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5 max-[399px]:px-3"
         style={{
           height: 'calc(64px + env(safe-area-inset-top, 0px))',
           paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -366,9 +367,13 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
             {PAGE_TITLES[view]}
           </span>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 max-[399px]:gap-1.5 flex-shrink-0">
           {searchButton}
           {userChip}
+        </div>
+        {/* Exactly in the middle of the screen, whatever the title and name widths are */}
+        <div className="absolute inset-x-0 bottom-0 h-16 flex items-center justify-center pointer-events-none">
+          <Clock />
         </div>
       </header>
 
