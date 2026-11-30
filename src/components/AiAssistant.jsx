@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, X, Mic, Send, Trash2, Check } from 'lucide-react';
+import { ChefHat, X, Mic, Send, Trash2, Check } from 'lucide-react';
 import { auth } from '../firebase';
 import { useBackClose } from '../hooks/useBackClose';
 import { useHaptic } from '../hooks/useHaptic';
+import { startTimer } from '../utils/timerStore';
 
 // "שאל את המטבח" — the AI assistant. A round button on every screen opens a full-screen chat.
 // The answers come from /api/agent, which reads the app's real data (recipes, checklist,
@@ -41,6 +42,13 @@ function historyText(m) {
 }
 
 async function confirmAction(proposal) {
+  // Timers live on this phone, so they start here and never reach the server.
+  if (proposal.kind === 'start_timer') {
+    const { name, seconds } = proposal.payload || {};
+    if (!(seconds > 0)) throw new Error('BAD_PAYLOAD');
+    startTimer(name, seconds);
+    return `הטיימר רץ: ${name}`;
+  }
   const user = auth.currentUser;
   if (!user) throw new Error('UNAUTHORIZED');
   const res = await fetch('/api/agent-action', {
@@ -198,7 +206,7 @@ export default function AiAssistant({ user, station, className = '', style }) {
           ...style,
         }}
       >
-        <Sparkles size={28} color="#fff" strokeWidth={2} />
+        <ChefHat size={30} color="#fff" strokeWidth={2} />
       </button>
 
       <AnimatePresence>
@@ -221,7 +229,7 @@ export default function AiAssistant({ user, station, className = '', style }) {
             >
               <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0"
                 style={{ background: 'linear-gradient(135deg, #8B5CF6, #3B82F6)' }}>
-                <Sparkles size={20} color="#fff" />
+                <ChefHat size={22} color="#fff" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-h3 text-text-primary font-black">שאל את המטבח</div>
@@ -336,6 +344,11 @@ function ActionCard({ p, onAnswer }) {
     <div className="w-[88%] rounded-2xl px-4 py-4 space-y-3"
       style={{ background: 'var(--bg-card-solid)', border: `1.5px solid ${color}` }}>
       <div className="text-lg font-bold leading-snug" dir="auto" style={{ color: 'var(--text)' }}>{p.summary}</div>
+      {p.lines && (
+        <ul className="space-y-1 text-base" dir="auto" style={{ color: 'var(--text-2)' }}>
+          {p.lines.map(l => <li key={l}>• {l}</li>)}
+        </ul>
+      )}
       {pending ? (
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => onAnswer(true)}

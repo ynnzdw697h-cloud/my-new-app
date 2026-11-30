@@ -43,9 +43,11 @@ const SYSTEM = `אתה "המוח" של אפליקציית המטבח של מסע
 - "הפס שלי", "אני", "שלי" = הטבח והפס שמופיעים למטה.
 - שאלות בישול כלליות (טכניקה, טמפרטורות, תחליפים, בטיחות מזון) אפשר לענות מהידע שלך, וציין בקצרה שזה ידע כללי ולא נוהל של המטבח.
 - זמנים שמגיעים בכלים כ-UTC — הצג בשעון ישראל.
-- פעולות: אתה יכול להוסיף חוסר, להוסיף הערת משמרת ולסמן משימה בצ׳קליסט כבוצעה, דרך כלי ה-propose_*. הכלים לא שומרים: הטבח מקבל כרטיס אישור ורק לחיצה שלו על "כן" שומרת. אחרי הצעה, תגיד במשפט קצר שצריך לאשר בכרטיס, ולעולם אל תגיד שזה כבר נשמר או בוצע.
+- פעולות: דרך כלי ה-propose_* אתה יכול: להוסיף חוסר, להוסיף הערת משמרת, לסמן משימות בצ׳קליסט (כמה בבת אחת), לרשום הכנה שהוכנה למקרר, להפעיל טיימר, לדווח על תקלת ציוד, לרשום טמפרטורה ולעדכן ספירת חלבונים. הכלים לא שומרים: הטבח מקבל כרטיס אישור ורק לחיצה שלו על "כן" שומרת. אחרי הצעה, תגיד במשפט קצר שצריך לאשר בכרטיס, ולעולם אל תגיד שזה כבר נשמר או בוצע.
 - השתמש בכלי פעולה רק כשהטבח ביקש במפורש לעשות משהו ("חסרה שמנת", "סיימתי את הקיסר", "תרשום ש..."), לא כשהוא רק שואל שאלה.
-- כל שינוי אחר (ספירת חלבונים, הזמנות ספקים, סידור עבודה, מחיקה) — עדיין אי אפשר דרכך. תכוון למסך המתאים באפליקציה.
+- כשהטבח מבקש כמה דברים מאותו סוג (כמה משימות, כמה חלבונים), שלח קריאה אחת עם כולם, כדי שיקבל כרטיס אחד.
+- "הכנתי 2 אצוות קיסר" = רישום הכנה למקרר (propose_log_prep_batch). אם הוא רק אומר "סיימתי את הקיסר" והמשימה בצ׳קליסט — סמן בצ׳קליסט.
+- כל שינוי אחר (הזמנות ספקים, סידור עבודה, מחיקה) — עדיין אי אפשר דרכך. תכוון למסך המתאים באפליקציה.
 - טקסט רגיל בלבד: בלי כוכביות (**), בלי כותרות ובלי טבלאות. מותר תבליטים פשוטים עם "•".`;
 
 function sse(res, event) {
@@ -91,8 +93,8 @@ module.exports = async function handler(req, res) {
   const messages = cleanMessages(req.body?.messages);
   if (!messages) return res.status(400).json({ error: 'BAD_MESSAGES' });
 
-  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid };
   const station = ['cold', 'hot', 'checker'].includes(req.body?.station) ? req.body.station : null;
+  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid, station };
 
   try {
     if (!(await takeQuota(ctx.chefId, ctx.admin))) {
@@ -156,7 +158,10 @@ module.exports = async function handler(req, res) {
           if (out && out.proposal) {
             // Shown to the cook as a ✅/❌ card; written only by /api/agent-action after "כן".
             sse(res, { type: 'proposal', proposal: out.proposal });
-            return { type: 'tool_result', tool_use_id: call.id, content: `הוצג לטבח כרטיס אישור: "${out.proposal.summary}". עוד לא נשמר כלום.` };
+            const { proposal, ...rest } = out; // rest: what was left out (already done, unclear, not found)
+            const shown = `הוצג לטבח כרטיס אישור: "${proposal.summary}"${proposal.lines ? ` (${proposal.lines.join(', ')})` : ''}. עוד לא נשמר כלום.`;
+            const extra = Object.keys(rest).length ? `\nלא נכנס לכרטיס — הסבר לטבח בקצרה: ${JSON.stringify(rest)}` : '';
+            return { type: 'tool_result', tool_use_id: call.id, content: shown + extra };
           }
           return { type: 'tool_result', tool_use_id: call.id, content: JSON.stringify(out) };
         } catch (err) {

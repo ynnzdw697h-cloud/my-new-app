@@ -390,4 +390,4 @@ async function runTool(name, input, ctx) {
   return tool.run(input || {}, ctx);
 }
 
-module.exports = { toolsFor, runTool, LABELS, stationName };
+module.exports = { toolsFor, runTool, LABELS, stationName, allRecipes, findOne };
