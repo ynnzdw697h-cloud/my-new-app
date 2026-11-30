@@ -30,6 +30,7 @@ import ScheduleAdmin from './components/schedule/ScheduleAdmin';
 import ShiftSubmit from './components/schedule/ShiftSubmit';
 import TeamSchedule from './components/schedule/TeamSchedule';
 import ErrorBoundary from './components/ErrorBoundary';
+import AiAssistant from './components/AiAssistant';
 import { Sheet } from './components/ui/Sheet';
 import { useBackClose } from './hooks/useBackClose';
 import { usePrepState } from './hooks/usePrepState';
@@ -368,6 +369,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
         </div>
         {searchOverlay}
         {stationSheet}
+        <AiAssistant user={user} station={station} style={{ left: 24, bottom: 24 }} />
       </div>
     );
   }
@@ -412,6 +414,8 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
 
       {searchOverlay}
       {stationSheet}
+
+      <AiAssistant user={user} station={station} style={{ left: 16, bottom: 'calc(96px + env(safe-area-inset-bottom, 0px))' }} />
 
       <BottomNav
         currentView={view}
