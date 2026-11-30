@@ -6,6 +6,7 @@ import { getServiceDay } from '../hooks/usePrepState';
 import { CHEFS } from '../data/chefs';
 import { Card, Button, EmptyState } from './ui';
 import { UndoToast } from './PrepCelebrations';
+import { notifyTeam } from '../utils/push';
 
 const TOAST_MS = 5000;
 const TEAM = CHEFS.filter(c => c.role === 'chef').map(c => c.displayName);
@@ -36,8 +37,11 @@ export default function Announcements({ user }) {
   function addAnnouncement() {
     const text = input.trim();
     if (!text) return;
-    setAnnouncements(prev => [...prev, { id: Date.now(), text, author: user, time: nowLabel(), day: getServiceDay(), seenBy: [] }]);
+    const id = Date.now();
+    const saved = setAnnouncements(prev => [...prev, { id, text, author: user, time: nowLabel(), day: getServiceDay(), seenBy: [] }]);
     setInput('');
+    // Notify the others' phones only after the message is really saved
+    Promise.resolve(saved).then(ok => { if (ok) notifyTeam(id, text); });
   }
 
   // Several people tap "ראיתי" at once, so always go through the updater

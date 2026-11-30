@@ -1,0 +1,71 @@
+// Pure helpers for push notifications (no Firebase here, so they are easy to test).
+const crypto = require('crypto');
+
+// The server sends requests to this address, so only the real push services are allowed.
+const PUSH_HOSTS = [
+  /^fcm\.googleapis\.com$/,
+  /(^|\.)push\.apple\.com$/,
+  /(^|\.)push\.services\.mozilla\.com$/,
+  /(^|\.)notify\.windows\.com$/,
+];
+
+function validEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || endpoint.length > 1000) return false;
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === 'https:' && PUSH_HOSTS.some(h => h.test(url.hostname));
+  } catch (_) {
+    return false;
+  }
+}
+
+// Keeps only what is needed to send, or null if the registration is not usable
+function cleanSubscription(sub) {
+  const keys = sub && sub.keys;
+  if (!keys || !validEndpoint(sub.endpoint)) return null;
+  if (typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') return null;
+  return { endpoint: sub.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+}
+
+// One record per device: registering again (or another cook on the same phone) replaces it
+const subId = endpoint => crypto.createHash('sha256').update(endpoint).digest('hex');
+
+// A chef with a Firestore record follows it; a built-in chef without one is active
+function isActiveChef(chefId, docs, staticChefs) {
+  const doc = docs.find(d => d.id === chefId);
+  if (doc) return doc.active !== false;
+  return staticChefs.some(c => c.id === chefId);
+}
+
+// Everybody's devices except the author's, and never a deactivated chef's
+function recipients(subs, authorId, docs, staticChefs) {
+  return subs.filter(s => s.chefId !== authorId && isActiveChef(s.chefId, docs, staticChefs));
+}
+
+const MAX_BODY = 180;
+
+function announcementPayload(id, author, text) {
+  const chars = Array.from(text.trim());
+  return {
+    title: `הודעה מ${author}`,
+    body: chars.length > MAX_BODY ? `${chars.slice(0, MAX_BODY).join('')}…` : chars.join(''),
+    view: 'announcements',
+    tag: `announcement-${id}`,
+  };
+}
+
+// iPhone (iOS 18.4+) opens the "navigate" address by itself when the notification is tapped.
+// Its own tap handling in a service worker is unreliable there. Other browsers get the
+// same message through public/sw.js.
+function pushMessage({ title, body, view, tag }, origin) {
+  if (!origin) return { title, body, view, tag };
+  return {
+    web_push: 8030, // marks the standard "declarative" format
+    notification: {
+      title, body, tag, lang: 'he', dir: 'rtl',
+      navigate: view ? `${origin}/?view=${view}` : `${origin}/`,
+    },
+  };
+}
+
+module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, pushMessage };
