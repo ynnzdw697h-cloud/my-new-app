@@ -15,6 +15,7 @@ import { db } from '../firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { useTenantId } from '../context/TenantContext';
 import { Sheet, Button } from './ui';
+import { PushCard } from './PushControls';
 
 /* ── Time-of-day greeting ── */
 function getTimeOfDay() {
@@ -438,6 +439,8 @@ export default function Dashboard({ station, user, prep, onNavigate, role }) {
       <div className="px-4 py-5 space-y-6 max-w-xl mx-auto" dir="rtl">
         <Header user={user} color={st.color} avatars={avatars} saveAvatar={saveAvatar} />
 
+        <PushCard />
+
         <section className="space-y-2">
           <h2 className="text-sm font-medium text-text-secondary px-1">פעולות ניהול</h2>
           <div className="grid grid-cols-2 gap-3">
@@ -458,6 +461,8 @@ export default function Dashboard({ station, user, prep, onNavigate, role }) {
       <Header user={user} color={st.color} avatars={avatars} saveAvatar={saveAvatar} streak={prep.streak.count} />
 
       <MyStationCard station={st} prep={prep} onOpen={() => onNavigate('prep')} />
+
+      <PushCard />
 
       <UnreadAnnouncements user={user} onOpenAll={() => onNavigate('announcements')} />
 

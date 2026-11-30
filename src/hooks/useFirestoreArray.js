@@ -45,8 +45,10 @@ export function useFirestoreArray(docId) {
     setValue(next);
     valueRef.current = next;
     localStorage.setItem(lsKey, JSON.stringify(next));
-    setDoc(doc(db, 'tenants', tenantId, 'kitchen', docId), { data: next })
-      .catch(err => console.error('[Firestore] write FAILED:', docId, err.code, err.message));
+    // Resolves true once the server has the write, for callers that need to act after it
+    return setDoc(doc(db, 'tenants', tenantId, 'kitchen', docId), { data: next })
+      .then(() => true)
+      .catch(err => { console.error('[Firestore] write FAILED:', docId, err.code, err.message); return false; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId, tenantId]);
 

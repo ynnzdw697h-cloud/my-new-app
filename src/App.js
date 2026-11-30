@@ -37,6 +37,8 @@ import { STATIONS } from './data/stations';
 import { SESSION_KEY, CHEFS } from './data/chefs';
 import { applyRoster } from './data/roster';
 import { teamCall } from './utils/teamApi';
+import { usePushInit, forgetDevice } from './utils/push';
+import { PushMenuRow } from './components/PushControls';
 
 const PAGE_TITLES = {
   dashboard:      'וילה אכדיה',
@@ -97,9 +99,13 @@ function loadView(user, role) {
 export function lastStationKey(user) { return `villa_akadia_last_station:${user}`; }
 
 // Inner component — rendered only after login, always inside TenantProvider
+const viewFromUrl = () =>
+  new URLSearchParams(window.location.search).get('view') === 'announcements' ? 'announcements' : null;
+
 function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) {
   const home = homeFor(role);
-  const [view, setView]                         = useState(() => loadView(user, role));
+  // A tapped notification opens the app with ?view=announcements
+  const [view, setView]                         = useState(() => viewFromUrl() || loadView(user, role));
   const [stationOpen,      setStationOpen]       = useState(false);
   const [activeDeliveryId, setActiveDeliveryId] = useState(null);
   const [markReadyRecipe,  setMarkReadyRecipe]   = useState(null);
@@ -162,6 +168,17 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
     if (type === 'missing') { setFocusMissingId(payload.id);  setView('shift'); }
   }, []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
+
+  usePushInit();
+  // Must run before useBackClose adds history entries
+  useEffect(() => {
+    if (viewFromUrl()) window.history.replaceState(window.history.state, '', window.location.pathname);
+    const onMessage = e => {
+      if (e.data?.type === 'open-view' && e.data.view === 'announcements') { setSearchOpen(false); navigate('announcements'); }
+    };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, [navigate]);
 
   // Phone "back" button: closes search / sheet first, then returns to the home screen.
   // From the home screen it leaves the app.
@@ -227,6 +244,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
           })}
         </div>
       )}
+      <PushMenuRow className="mb-2" />
       <button
         onClick={() => { setStationOpen(false); onLogout(); }}
         className="w-full flex items-center gap-4 px-4 min-h-[64px] rounded-xl text-right text-lg font-medium transition-colors duration-150 active:bg-white/10"
@@ -473,6 +491,8 @@ function App() {
   }
 
   async function handleLogout() {
+    // Needs the signed-in user, so before signOut. Does not wait for the server.
+    await Promise.race([forgetDevice(), new Promise(r => setTimeout(r, 1000))]);
     localStorage.removeItem(SESSION_KEY);
     try { sessionStorage.removeItem(VIEW_KEY); } catch (_) { /* ignore */ }
     setSession(null);

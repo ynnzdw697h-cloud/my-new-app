@@ -1,6 +1,7 @@
 import { Home, ClipboardList, BookOpen, CalendarDays, CalendarRange, CalendarCheck, CalendarClock, FileText, Fish, ShoppingCart, LogOut, X, Timer, PackageCheck, UtensilsCrossed, NotebookText, Megaphone } from 'lucide-react';
 import { STATIONS } from '../data/stations';
 import { navForProfile } from './BottomNav';
+import { PushMenuRow } from './PushControls';
 
 // Full labels + icons for the tablet sidebar; which items appear (and their order)
 // comes from the same role profile as the mobile bottom nav.
@@ -138,6 +139,7 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
 
       {/* ── Logout ── */}
       <div className="p-3" style={{ borderTop: '1px solid var(--border)' }}>
+        <PushMenuRow className="mb-2" />
         <button
           onClick={onLogout}
           aria-label="התנתק"
