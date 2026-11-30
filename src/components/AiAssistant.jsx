@@ -35,7 +35,7 @@ function loadChat(user) {
 }
 
 // What the agent sees of an earlier answer: its text plus what happened to each action card.
-const PROPOSAL_NOTE = { pending: 'ממתין לאישור', done: 'הטבח אישר ונשמר', cancelled: 'הטבח ביטל', error: 'השמירה נכשלה' };
+const PROPOSAL_NOTE = { pending: 'ממתין לאישור', done: 'הטבח אישר ונשמר', cancelled: 'הטבח ביטל', error: 'השמירה נכשלה', replaced: 'הוחלף בכרטיס חדש' };
 function historyText(m) {
   const notes = (m.proposals || []).map(p => `[${PROPOSAL_NOTE[p.state] || PROPOSAL_NOTE.pending}: ${p.summary}]`);
   return [m.content, ...notes].filter(Boolean).join('\n');
@@ -134,7 +134,16 @@ export default function AiAssistant({ user, station, className = '', style }) {
       await askAgent(history.slice(-20), station, ev => {
         if (ev.type === 'text') { setStatus(''); update(m => ({ ...m, content: m.content + ev.text })); }
         else if (ev.type === 'status') setStatus(ev.text);
-        else if (ev.type === 'proposal') update(m => ({ ...m, proposals: [...(m.proposals || []), { ...ev.proposal, state: 'pending' }] }));
+        else if (ev.type === 'proposal') {
+          // A new card replaces any older card of the same kind still waiting for an answer,
+          // so the cook never has two protein-count cards to choose between.
+          setMessages(prev => prev.map((m, i) => {
+            const old = (m.proposals || []).map(p => (p.state === 'pending' && p.kind === ev.proposal.kind ? { ...p, state: 'replaced' } : p));
+            return i === prev.length - 1
+              ? { ...m, proposals: [...old, { ...ev.proposal, state: 'pending' }] }
+              : (m.proposals ? { ...m, proposals: old } : m);
+          }));
+        }
         else if (ev.type === 'error') update(m => ({ ...m, content: m.content || ev.text, error: !m.content }));
       });
     } catch (err) {
@@ -333,11 +342,12 @@ export default function AiAssistant({ user, station, className = '', style }) {
 // An action the assistant wants to save. Nothing is written until the cook taps "כן".
 function ActionCard({ p, onAnswer }) {
   const pending = p.state === 'pending';
-  const color = { done: 'var(--success)', cancelled: 'var(--text-3)', error: 'var(--danger)' }[p.state] || 'var(--warning)';
+  const color = { done: 'var(--success)', cancelled: 'var(--text-3)', replaced: 'var(--text-3)', error: 'var(--danger)' }[p.state] || 'var(--warning)';
   const label = {
     saving: 'שומר…',
     done: `✅ ${p.result || 'נשמר'}`,
     cancelled: 'בוטל, לא נשמר כלום',
+    replaced: 'הוחלף בכרטיס החדש למטה',
     error: 'השמירה נכשלה. אפשר לעשות את זה במסך עצמו.',
   }[p.state];
   return (

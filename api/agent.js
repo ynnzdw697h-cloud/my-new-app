@@ -44,6 +44,8 @@ const SYSTEM = `אתה "המוח" של אפליקציית המטבח של מסע
 - שאלות בישול כלליות (טכניקה, טמפרטורות, תחליפים, בטיחות מזון) אפשר לענות מהידע שלך, וציין בקצרה שזה ידע כללי ולא נוהל של המטבח.
 - זמנים שמגיעים בכלים כ-UTC — הצג בשעון ישראל.
 - פעולות: דרך כלי ה-propose_* אתה יכול: להוסיף חוסר, להוסיף הערת משמרת, לסמן משימות בצ׳קליסט (כמה בבת אחת), לרשום הכנה שהוכנה למקרר, להפעיל טיימר, לדווח על תקלת ציוד, לרשום טמפרטורה ולעדכן ספירת חלבונים. הכלים לא שומרים: הטבח מקבל כרטיס אישור ורק לחיצה שלו על "כן" שומרת. אחרי הצעה, תגיד במשפט קצר שצריך לאשר בכרטיס, ולעולם אל תגיד שזה כבר נשמר או בוצע.
+- אף פעם אל תכתוב שהוצג כרטיס או שאתה "מעדכן" בלי לקרוא באותה תשובה לכלי propose_*. בלי קריאה לכלי אין כרטיס.
+- אם הבקשה חלקית לא ברורה (למשל "טרטר" כשיש כמה), קודם שאל, ורק אחרי התשובה שלח כרטיס אחד עם כל הפריטים.
 - השתמש בכלי פעולה רק כשהטבח ביקש במפורש לעשות משהו ("חסרה שמנת", "סיימתי את הקיסר", "תרשום ש..."), לא כשהוא רק שואל שאלה.
 - כשהטבח מבקש כמה דברים מאותו סוג (כמה משימות, כמה חלבונים), שלח קריאה אחת עם כולם, כדי שיקבל כרטיס אחד.
 - "הכנתי 2 אצוות קיסר" = רישום הכנה למקרר (propose_log_prep_batch). אם הוא רק אומר "סיימתי את הקיסר" והמשימה בצ׳קליסט — סמן בצ׳קליסט.
@@ -94,7 +96,9 @@ module.exports = async function handler(req, res) {
   if (!messages) return res.status(400).json({ error: 'BAD_MESSAGES' });
 
   const station = ['cold', 'hot', 'checker'].includes(req.body?.station) ? req.body.station : null;
-  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid, station };
+  // userText: what the cook actually said, so a card can flag items the agent guessed.
+  const userText = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
+  const ctx = { admin: token.admin === true, chefId: token.chefId || token.uid, station, userText };
 
   try {
     if (!(await takeQuota(ctx.chefId, ctx.admin))) {
@@ -122,6 +126,8 @@ module.exports = async function handler(req, res) {
   const tools = toolsFor(ctx);
   const convo = [...messages];
 
+  let proposed = 0;      // cards sent in this answer
+  let nudged = false;    // already told the model it claimed a card it never sent
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const stream = client.beta.messages.stream({
@@ -146,6 +152,15 @@ module.exports = async function handler(req, res) {
       }
       if (msg.stop_reason !== 'tool_use') {
         if (msg.stop_reason === 'max_tokens') sse(res, { type: 'text', text: '…' });
+        // The model said "card" but never called a propose_* tool, so no card exists. Make it call the tool.
+        const said = msg.content.filter(b => b.type === 'text').map(b => b.text).join(' ');
+        if (msg.stop_reason === 'end_turn' && !proposed && !nudged && /כרטיס/.test(said)) {
+          nudged = true;
+          convo.push({ role: 'assistant', content: msg.content });
+          convo.push({ role: 'user', content: '(הודעת מערכת, לא מהטבח: לא קראת לכלי propose_*, ולכן לא הוצג שום כרטיס. אם הטבח ביקש פעולה — קרא לכלי עכשיו. אחרת תקן במשפט אחד.)' });
+          sse(res, { type: 'text', text: '\n\n' });
+          continue;
+        }
         break;
       }
 
@@ -158,6 +173,7 @@ module.exports = async function handler(req, res) {
           if (out && out.proposal) {
             // Shown to the cook as a ✅/❌ card; written only by /api/agent-action after "כן".
             sse(res, { type: 'proposal', proposal: out.proposal });
+            proposed++;
             const { proposal, ...rest } = out; // rest: what was left out (already done, unclear, not found)
             const shown = `הוצג לטבח כרטיס אישור: "${proposal.summary}"${proposal.lines ? ` (${proposal.lines.join(', ')})` : ''}. עוד לא נשמר כלום.`;
             const extra = Object.keys(rest).length ? `\nלא נכנס לכרטיס — הסבר לטבח בקצרה: ${JSON.stringify(rest)}` : '';

@@ -12,7 +12,7 @@
 //        prep_tasks/subs/progress/stuck_<station>_<day>  { data: [ids] }                    (usePrepState.js)
 //        prep_temps_<station>_<day>  [{ taskId, value, min, max, by, time, outOfRange }]    (PrepChecklist.jsx)
 //        prep_batches_index   [newest first] { id, recipeId, recipeName, ..., expiresAt }  (PrepTracker.jsx)
-//        protein_count        full list [{ id, name, qty, fixed }]                           (ProteinCount.jsx)
+//        protein_count        full list [{ id, name, qty }]                                  (ProteinCount.jsx)
 
 const crypto = require('crypto');
 const { admin, TENANT_ID } = require('../_team');
@@ -27,13 +27,6 @@ const STATIONS = ['cold', 'hot', 'checker'];
 const STATION_NAMES = { cold: 'פס קר', hot: 'פס חם', checker: 'צ׳קר' };
 const MAX_TEXT = 200;
 const MAX_ITEMS = 15;
-
-// Same fixed rows as ProteinCount.jsx (they always exist, even before anyone counted them).
-const PROTEIN_FIXED = [
-  { id: 'tartar_plate',    name: 'טרטר צלחת',    fixed: true },
-  { id: 'tartar_chirashi', name: "טרטר צ'יראשי", fixed: true },
-  { id: 'sea_bass',        name: 'פילה בר ים',   fixed: true },
-];
 
 const norm = s => String(s || '').toLowerCase().replace(/[׳'"״`]/g, '').replace(/\s+/g, ' ').trim();
 const cleanText = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
@@ -213,36 +206,42 @@ async function propose_start_timer({ name, minutes }) {
 }
 
 async function proteinList() {
-  const data = await readData('protein_count', []);
-  const fixedIds = new Set(PROTEIN_FIXED.map(f => f.id));
-  return [
-    ...PROTEIN_FIXED.map(f => ({ ...f, qty: data.find(d => d.id === f.id)?.qty ?? 0 })),
-    ...data.filter(d => !fixedIds.has(d.id)),
-  ];
+  return readData('protein_count', []);
 }
 
-async function propose_update_protein_count({ items }) {
+async function propose_update_protein_count({ items }, ctx) {
+  const said = norm(ctx?.userText);
   const wanted = (Array.isArray(items) ? items : []).slice(0, MAX_ITEMS);
   if (!wanted.length) return { error: 'לא צוין מה לעדכן.' };
   const list = await proteinList();
-  const changes = [], notFound = [], ambiguous = [];
+  const changes = [], notFound = [];
+  const guesses = [];
   for (const w of wanted) {
     const qty = Number(w?.qty);
     if (!Number.isFinite(qty) || qty < 0 || qty > 999) { notFound.push(`${w?.name} (כמות לא תקינה)`); continue; }
     const q = norm(w?.name);
     const exact = list.filter(i => norm(i.name) === q);
-    const hits = exact.length ? exact : list.filter(i => norm(i.name).includes(q) || (q.length > 2 && q.includes(norm(i.name))));
-    if (!hits.length) notFound.push(w?.name);
-    else if (hits.length > 1) ambiguous.push({ asked: w?.name, options: hits.map(h => h.name) });
-    else changes.push({ id: hits[0].id, qty: Math.round(qty), label: `${hits[0].name}: ${Math.round(qty)} (היה ${hits[0].qty})` });
+    if (exact.length === 1) {
+      // The cook never said this full name (the agent filled it in): mark it so the cook checks it.
+      const guessed = said && !said.includes(norm(exact[0].name));
+      changes.push({ id: exact[0].id, qty: Math.round(qty), guessed,
+        label: `${exact[0].name}: ${Math.round(qty)} (היה ${exact[0].qty})${guessed ? ' ⚠️ לא אמרת את השם המלא' : ''}` });
+      continue;
+    }
+    // Only the exact name goes on the card. "שניצל" is not assumed to be "שניצל סלמון": the cook is asked.
+    const near = list.filter(i => norm(i.name).includes(q) || (q.length > 2 && q.includes(norm(i.name))));
+    if (near.length) guesses.push({ asked: w?.name, qty: Math.round(qty), maybe: near.map(h => h.name) });
+    else notFound.push(w?.name);
   }
   const report = {
     ...(notFound.length ? { not_found: notFound, all_items: list.map(i => i.name) } : {}),
-    ...(ambiguous.length ? { ambiguous, message: 'שאל את הטבח לאיזה פריט התכוון.' } : {}),
+    ...(guesses.length ? { not_exact: guesses, message: 'אל תניח. שאל את הטבח לאיזה פריט התכוון (בשם המלא מהרשימה), ורק אחרי התשובה שלח כרטיס אחד עם כל הפריטים.' } : {}),
   };
-  if (!changes.length) return Object.keys(report).length ? report : { error: 'אין מה לעדכן.' };
+  // Nothing goes on a card until every name is clear, so the cook gets one card, not two.
+  if (guesses.length || !changes.length) return Object.keys(report).length ? report : { error: 'אין מה לעדכן.' };
   const labels = changes.map(c => c.label);
-  const summary = labels.length === 1 ? `לעדכן ספירת חלבונים — ${labels[0]}?` : `לעדכן ${labels.length} פריטים בספירת החלבונים?`;
+  const check = changes.some(c => c.guessed) ? ' בדוק את מה שמסומן ⚠️' : '';
+  const summary = (labels.length === 1 ? `לעדכן ספירת חלבונים — ${labels[0]}?` : `לעדכן ${labels.length} פריטים בספירת החלבונים?`) + check;
   return { ...proposal('update_protein_count', { items: changes.map(({ id, qty }) => ({ id, qty })) }, summary, labels), ...report };
 }
 
@@ -344,12 +343,7 @@ async function execute(kind, payload, who) {
     let updated = 0;
     await db().runTransaction(async tx => {
       const snap = await tx.get(ref);
-      const data = snap.exists ? snap.data().data || [] : [];
-      const fixedIds = new Set(PROTEIN_FIXED.map(f => f.id));
-      const list = [
-        ...PROTEIN_FIXED.map(f => ({ ...f, qty: data.find(d => d.id === f.id)?.qty ?? 0 })),
-        ...data.filter(d => !fixedIds.has(d.id)),
-      ];
+      const list = snap.exists ? snap.data().data || [] : [];
       const byId = Object.fromEntries(wanted.map(w => [w.id, Math.round(Number(w.qty))]));
       if (!Object.keys(byId).every(id => list.some(i => i.id === id))) throw new Error('BAD_PAYLOAD');
       updated = Object.keys(byId).length;
@@ -403,7 +397,7 @@ const ACTION_TOOLS = [
       minutes: { type: 'number', description: 'כמה דקות' },
     }, ['minutes']) },
   { name: 'propose_update_protein_count', run: propose_update_protein_count,
-    description: `עדכון ספירת חלבונים: הכמות שנשארה עכשיו (לא תוספת). כמה פריטים = קריאה אחת. ${NOTE}`,
+    description: `עדכון ספירת חלבונים: הכמות שנשארה עכשיו (לא תוספת). כמה פריטים = קריאה אחת. שים לב לאיזה פריט שייך כל מספר, בדיוק כמו שהטבח אמר. ${NOTE}`,
     input_schema: obj({
       items: { type: 'array', items: obj({ name: { type: 'string' }, qty: { type: 'number', description: 'כמה יש עכשיו' } }, ['name', 'qty']), description: 'הפריטים והכמויות' },
     }, ['items']) },
