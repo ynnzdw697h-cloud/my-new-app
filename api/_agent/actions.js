@@ -244,6 +244,13 @@ async function propose_update_protein_count({ items }, ctx) {
     if (!Number.isFinite(qty) || qty < 0 || qty > 999) { notFound.push(`${w?.name} (כמות לא תקינה)`); continue; }
     const q = norm(w?.name);
     const exact = list.filter(i => norm(i.name) === q);
+    // A new row, only when the cook asked to add it and said its name ("תוסיף שניצל דובר סול").
+    if (w?.new && !exact.length) {
+      const name = cleanText(w.name).slice(0, 60);
+      if (!name || (said && !said.includes(norm(name)))) { notFound.push(`${w?.name} (פריט חדש: צריך את השם כמו שהטבח אמר)`); continue; }
+      changes.push({ newName: name, qty: Math.round(qty), label: `➕ ${name}: ${Math.round(qty)} (פריט חדש)` });
+      continue;
+    }
     if (exact.length === 1) {
       // The cook never said this full name (the agent filled it in): mark it so the cook checks it.
       const guessed = said && !said.includes(norm(exact[0].name));
@@ -274,7 +281,7 @@ async function propose_update_protein_count({ items }, ctx) {
   const labels = changes.map(c => c.label);
   const check = changes.some(c => c.guessed) ? ' בדוק את מה שמסומן ⚠️' : '';
   const summary = (labels.length === 1 ? `לעדכן ספירת חלבונים — ${labels[0]}?` : `לעדכן ${labels.length} פריטים בספירת החלבונים?`) + check;
-  return { ...proposal('update_protein_count', { items: changes.map(({ id, qty }) => ({ id, qty })) }, summary, labels), ...report };
+  return { ...proposal('update_protein_count', { items: changes.map(({ id, newName, qty }) => (newName ? { newName, qty } : { id, qty })) }, summary, labels), ...report };
 }
 
 // ── Execute (only after the cook tapped "כן") ────────────────────────────────
@@ -376,10 +383,20 @@ async function execute(kind, payload, who) {
     await db().runTransaction(async tx => {
       const snap = await tx.get(ref);
       const list = snap.exists ? snap.data().data || [] : [];
-      const byId = Object.fromEntries(wanted.map(w => [w.id, Math.round(Number(w.qty))]));
+      const existing = wanted.filter(w => !w.newName);
+      const byId = Object.fromEntries(existing.map(w => [w.id, Math.round(Number(w.qty))]));
       if (!Object.keys(byId).every(id => list.some(i => i.id === id))) throw new Error('BAD_PAYLOAD');
-      updated = Object.keys(byId).length;
-      tx.set(ref, { data: list.map(i => (i.id in byId ? { ...i, qty: byId[i.id] } : i)) });
+      // New rows go at the end, like "הוסף פריט" on the screen. A name that already exists just gets its count.
+      const added = [];
+      wanted.filter(w => w.newName).forEach((w, n) => {
+        const name = cleanText(w.newName).slice(0, 60);
+        if (!name) throw new Error('BAD_PAYLOAD');
+        const same = list.find(i => norm(i.name) === norm(name));
+        if (same) byId[same.id] = Math.round(Number(w.qty));
+        else added.push({ id: `custom_${Date.now()}_${n}`, name, qty: Math.round(Number(w.qty)) });
+      });
+      updated = Object.keys(byId).length + added.length;
+      tx.set(ref, { data: [...list.map(i => (i.id in byId ? { ...i, qty: byId[i.id] } : i)), ...added] });
     });
     return `ספירת החלבונים עודכנה (${updated} פריטים)`;
   }
@@ -429,9 +446,13 @@ const ACTION_TOOLS = [
       minutes: { type: 'number', description: 'כמה דקות' },
     }, ['minutes']) },
   { name: 'propose_update_protein_count', run: propose_update_protein_count,
-    description: `עדכון ספירת חלבונים: הכמות שנשארה עכשיו (לא תוספת). כמה פריטים = קריאה אחת. שים לב לאיזה פריט שייך כל מספר, בדיוק כמו שהטבח אמר. ${NOTE}`,
+    description: `עדכון ספירת חלבונים: הכמות שנשארה עכשיו (לא תוספת). אפשר גם להוסיף פריט חדש לרשימה (new: true) כשהטבח ביקש. כמה פריטים = קריאה אחת. שים לב לאיזה פריט שייך כל מספר, בדיוק כמו שהטבח אמר. ${NOTE}`,
     input_schema: obj({
-      items: { type: 'array', items: obj({ name: { type: 'string' }, qty: { type: 'number', description: 'כמה יש עכשיו' } }, ['name', 'qty']), description: 'הפריטים והכמויות' },
+      items: { type: 'array', items: obj({
+        name: { type: 'string' },
+        qty: { type: 'number', description: 'כמה יש עכשיו' },
+        new: { type: 'boolean', description: 'true רק לפריט שלא קיים ברשימה והטבח ביקש להוסיף אותו. השם בדיוק כמו שהטבח אמר' },
+      }, ['name', 'qty']), description: 'הפריטים והכמויות' },
     }, ['items']) },
 ];
 
