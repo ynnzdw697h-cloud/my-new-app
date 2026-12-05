@@ -52,7 +52,7 @@ jest.mock('../ui/Sheet', () => ({
 
 test('tap a slot: the list shows who prefers, who can, who cannot', () => {
   renderBoard();
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }));
   const names = screen.getAllByRole('button', { name: /: (מעדיף|יכול|לא יכול|לא הגיש|לא עובד בפס הזה)$/ }).map(b => b.getAttribute('aria-label'));
   expect(names[0]).toBe('אופק: מעדיף');
   expect(names[1]).toBe('קסם ברכה: יכול');
@@ -61,7 +61,7 @@ test('tap a slot: the list shows who prefers, who can, who cannot', () => {
 
 test('tap a slot, pick a name: the cook is placed', () => {
   renderBoard();
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }));
   fireEvent.click(screen.getByRole('button', { name: 'אופק: מעדיף' }));
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'ofek' });
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -69,7 +69,7 @@ test('tap a slot, pick a name: the cook is placed', () => {
 
 test('picking a cook against a rule places them and offers undo', () => {
   renderBoard();
-  fireEvent.click(screen.getByRole('button', { name: 'פס קר: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס קר, משמרת בוקר: פתוחה' }));
   fireEvent.click(screen.getByRole('button', { name: 'אופק: לא עובד בפס הזה' }));
   expect(draft()['0-morning-cold-0']).toEqual({ chefId: 'ofek' });
   expect(screen.getByText(/שובץ למרות: לא עובד בפס הזה/)).toBeInTheDocument();
@@ -85,26 +85,34 @@ test('auto-assign, approve, then remove from the slot list with undo', () => {
   fireEvent.click(screen.getByRole('button', { name: 'אישור 2 הצעות' }));
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'ofek' });
 
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: אופק' }));
+  fireEvent.click(screen.getByRole('button', { name: /^אופק: פס חם/ }));
   fireEvent.click(screen.getByRole('button', { name: 'הוצאת אופק מהמשבצת' }));
   expect(draft()['0-morning-hot-0']).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: 'ביטול' }));
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'ofek' });
 });
 
+// Dragging works on a computer screen
+function wideScreen() {
+  const original = window.matchMedia;
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  return () => { window.matchMedia = original; };
+}
 const dt = () => ({ setData: () => {}, getData: () => '', effectAllowed: '', dropEffect: '' });
 
 test('drag a cook onto a slot, then drag them to another slot', () => {
+  const restore = wideScreen();
   renderBoard();
   fireEvent.dragStart(screen.getAllByText('קסם ברכה')[0], { dataTransfer: dt() });
-  fireEvent.drop(screen.getByRole('button', { name: 'פס קר: ריק' }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: 'פס קר, משמרת בוקר: פתוחה' }), { dataTransfer: dt() });
   expect(draft()['0-morning-cold-0']).toEqual({ chefId: 'keshem' });
 
   // Move keshem (hot level 5) from cold to hot in the same shift: allowed, old slot emptied
-  fireEvent.dragStart(screen.getByRole('button', { name: 'פס קר: קסם ברכה' }), { dataTransfer: dt() });
-  fireEvent.drop(screen.getByRole('button', { name: 'פס חם: ריק' }), { dataTransfer: dt() });
+  fireEvent.dragStart(screen.getByRole('button', { name: /^קסם ברכה: פס קר/ }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }), { dataTransfer: dt() });
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'keshem' });
   expect(draft()['0-morning-cold-0']).toBeUndefined();
+  restore();
 });
 
 test('publish: only after suggestions are approved, then cooks get the slots', () => {
@@ -114,13 +122,13 @@ test('publish: only after suggestions are approved, then cooks get the slots', (
   fireEvent.click(screen.getByRole('button', { name: 'אישור 2 הצעות' }));
   fireEvent.click(screen.getByRole('button', { name: 'פרסום הסידור' }));
   expect(mockStore[`schedule_published_${WEEK}`].slots).toEqual({ '0-morning-hot-0': 'ofek', '0-morning-cold-0': 'keshem' });
-  expect(screen.getByRole('button', { name: 'עדכון הסידור' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'פרסום השינויים' })).toBeDisabled();
 
   // A change after publishing can be published again
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: אופק' }));
+  fireEvent.click(screen.getByRole('button', { name: /^אופק: פס חם/ }));
   fireEvent.click(screen.getByRole('button', { name: 'הוצאת אופק מהמשבצת' }));
-  expect(screen.getByText('יש שינויים שלא פורסמו')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'עדכון הסידור' }));
+  expect(screen.getByText(/שינויים שלא פורסמו$/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'פרסום השינויים' }));
   expect(mockStore[`schedule_published_${WEEK}`].slots).toEqual({ '0-morning-cold-0': 'keshem' });
 });
 
@@ -147,9 +155,9 @@ test('change the arrival time of one shift, then back to the usual time', () => 
 
 test('a cook gets their own time and note, and both are published', () => {
   renderBoard();
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }));
   fireEvent.click(screen.getByRole('button', { name: 'אופק: מעדיף' }));
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: אופק' }));
+  fireEvent.click(screen.getByRole('button', { name: /^אופק: פס חם/ }));
   fireEvent.change(screen.getByLabelText(/שעת הגעה של אופק/), { target: { value: '10:00' } });
   fireEvent.change(screen.getByLabelText(/הערה לאופק/), { target: { value: 'אחרי הספק ' } });
   fireEvent.click(screen.getByRole('button', { name: 'שמירת שעה והערה' }));
@@ -159,16 +167,17 @@ test('a cook gets their own time and note, and both are published', () => {
   expect(mockStore[`schedule_published_${WEEK}`].details).toEqual({ '0-morning-hot-0': { time: '10:00', note: 'אחרי הספק' } });
 
   // Replacing the cook drops the note; the board shows unpublished changes
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: אופק' }));
+  fireEvent.click(screen.getByRole('button', { name: /^אופק: פס חם/ }));
   fireEvent.click(screen.getByRole('button', { name: 'קסם ברכה: יכול' }));
   expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'keshem' });
-  expect(screen.getByText('יש שינויים שלא פורסמו')).toBeInTheDocument();
+  expect(screen.getByText(/שינויים שלא פורסמו$/)).toBeInTheDocument();
 });
 
 test('notes are read, approved, and the late cook gets their time', async () => {
   const { readNotes } = require('../../utils/scheduleNotesApi');
   readNotes.mockResolvedValue({ rules: [{ chefId: 'ofek', type: 'arrive', days: [0], shifts: ['morning'], time: '10:00', station: '' }], unclear: [] });
   const noted = { ...availability, ofek: { ...availability.ofek, note: 'רק מ-10' } };
+  const restore = wideScreen();
   render(<ScheduleBoard week={WEEK} template={template} profiles={profiles} availability={noted} availabilityLoaded />);
   fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
   const approve = await screen.findByRole('button', { name: 'שבץ לפי זה' });
@@ -180,9 +189,10 @@ test('notes are read, approved, and the late cook gets their time', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
   expect(readNotes).toHaveBeenCalledTimes(1);
 
-  fireEvent.dragStart(screen.getByRole('button', { name: /פס חם: אופק/ }), { dataTransfer: dt() });
-  fireEvent.drop(screen.getByRole('button', { name: /פס קר: קסם ברכה/ }), { dataTransfer: dt() });
+  fireEvent.dragStart(screen.getByRole('button', { name: /^אופק: פס חם/ }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: /^קסם ברכה: פס קר/ }), { dataTransfer: dt() });
   expect(draft()['0-morning-cold-0']).toMatchObject({ chefId: 'ofek', time: '10:00' }); // same shift, still applies
+  restore();
 });
 
 test('when the notes cannot be read, the board can still be filled', async () => {
@@ -194,15 +204,13 @@ test('when the notes cannot be read, the board can still be filled', async () =>
   expect(draft()['0-morning-hot-0']).toMatchObject({ chefId: 'ofek' });
 });
 
-test('missing slots are marked after auto-assign; trainee is folded and not counted', () => {
+test('missing slots are marked after auto-assign; trainee is never missing', () => {
   const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1, trainee: 1, air: 1 } } : d)) };
   render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
-  expect(screen.queryByRole('button', { name: /התלמדות פס קר: / })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
-  expect(screen.getByRole('button', { name: 'פס אוויר: חסר' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'פס אוויר, משמרת בוקר: חסר' })).toBeInTheDocument();
   expect(screen.getByText(/^חסרות/, { selector: 'p' }).textContent).toBe('חסרות 1: אוויר א׳ בוקר.');
-  fireEvent.click(screen.getByRole('button', { name: 'התלמדות פס קר' }));
-  expect(screen.getByRole('button', { name: 'התלמדות פס קר: ריק' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'התלמדות פס קר, משמרת בוקר: פתוחה' })).toBeInTheDocument();
 });
 
 test('tap a cook name: what they submitted, with the note', () => {
@@ -218,35 +226,80 @@ test('tap a cook name: what they submitted, with the note', () => {
 test('dragging to another shift drops the time that came from the note', () => {
   const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1 }, evening: { hot: 1 } } : d)) };
   mockStore[`draft_${WEEK}`] = { assignments: { '0-morning-hot-0': { chefId: 'ofek', time: '10:00', timeFromNote: true } } };
+  const restore = wideScreen();
   render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
-  fireEvent.dragStart(screen.getByRole('button', { name: 'פס חם: אופק' }), { dataTransfer: dt() });
-  fireEvent.drop(screen.getByRole('button', { name: 'פס חם: ריק' }), { dataTransfer: dt() });
+  fireEvent.dragStart(screen.getByRole('button', { name: /^אופק: פס חם/ }), { dataTransfer: dt() });
+  fireEvent.drop(screen.getByRole('button', { name: 'פס חם, משמרת ערב: פתוחה' }), { dataTransfer: dt() });
   expect(draft()['0-evening-hot-0']).toEqual({ chefId: 'ofek' });
+  restore();
 });
 
-test('computer table: trainee is last and folded', () => {
-  const original = window.matchMedia;
-  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
-  const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1, trainee: 1 }, evening: { hot: 1 } } : d)) };
+test('computer, by station: a cook on two stations has a row in each, showing only that station', () => {
+  const t = { ...template, days: template.days.map((d, i) => (i === 0 ? { morning: { hot: 1, cold: 1 }, evening: { cold: 1 } } : d)) };
+  mockStore[`draft_${WEEK}`] = { assignments: { '0-morning-hot-0': { chefId: 'keshem' }, '0-evening-cold-0': { chefId: 'keshem' } } };
+  const restore = wideScreen();
   render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
-  const fold = screen.getByRole('button', { name: 'התלמדות פס קר' });
-  expect(fold).toHaveAttribute('aria-expanded', 'false');
-  const evening = screen.getAllByText('משמרת ערב')[0];
-  expect(evening.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /התלמדות פס קר: / })).toBeNull();
-  fireEvent.click(fold);
-  expect(screen.getByRole('button', { name: 'התלמדות פס קר: ריק' })).toBeInTheDocument();
-  window.matchMedia = original;
+  expect(screen.getAllByText('קסם ברכה')).toHaveLength(2);
+  const hot = screen.getByRole('button', { name: /^קסם ברכה: פס חם/ });
+  const cold = screen.getByRole('button', { name: /^קסם ברכה: פס קר/ });
+  const coldHeader = screen.getByText('פס קר', { selector: 'span' });
+  expect(hot.compareDocumentPosition(coldHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(coldHeader.compareDocumentPosition(cold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // By cook: one row, both shifts
+  fireEvent.click(screen.getByRole('tab', { name: 'לפי טבחים' }));
+  expect(screen.getAllByText('קסם ברכה')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /^קסם ברכה: פס חם/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^קסם ברכה: פס קר/ })).toBeInTheDocument();
+  restore();
+});
+
+test('phone, by cook: open shifts on top, and a free day says what the cook can do', () => {
+  renderBoard();
+  fireEvent.click(screen.getByRole('tab', { name: 'לפי טבחים' }));
+  expect(screen.getByText('טבחים')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' })).toBeInTheDocument();
+  // ofek submitted only Sunday morning
+  expect(screen.getByRole('button', { name: 'שיבוץ אופק ביום ראשון' })).toHaveTextContent('רק בוקר');
 });
 
 test('write a note on a day: it is published to the cooks', () => {
   renderBoard();
-  fireEvent.click(screen.getByRole('button', { name: 'פס חם: ריק' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }));
   fireEvent.click(screen.getByRole('button', { name: 'אופק: מעדיף' }));
   fireEvent.click(screen.getByRole('button', { name: 'פרסום הסידור' }));
-  fireEvent.click(screen.getByRole('button', { name: 'הערה ליום שלישי' }));
+  fireEvent.click(screen.getByRole('button', { name: 'הערה ליום ראשון' }));
   fireEvent.change(screen.getByLabelText(/הערה ליום הזה/), { target: { value: 'אירוע ראמן' } });
   fireEvent.click(screen.getByRole('button', { name: 'שמירה' }));
-  fireEvent.click(screen.getByRole('button', { name: 'עדכון הסידור' }));
-  expect(mockStore[`schedule_published_${WEEK}`].dayNotes).toEqual({ 2: 'אירוע ראמן' });
+  fireEvent.click(screen.getByRole('button', { name: 'פרסום השינויים' }));
+  expect(mockStore[`schedule_published_${WEEK}`].dayNotes).toEqual({ 0: 'אירוע ראמן' });
+});
+
+// ── Top bar and empty-day cells ──
+test('people board: every empty slot is an open shift, every cook has a row', () => {
+  renderBoard();
+  expect(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'פס קר, משמרת בוקר: פתוחה' })).toBeInTheDocument();
+  expect(screen.getByText('טיוטה · עוד לא פורסם')).toBeInTheDocument();
+  expect(screen.getAllByText('0/6 משמרות')).toHaveLength(2);
+});
+
+test('people board: tap a cook\'s empty day, pick a slot: placed as a draft chip', () => {
+  renderBoard();
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אופק ביום ראשון' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: מעדיף' }));
+  expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'ofek' });
+  expect(screen.getByRole('button', { name: 'אופק: פס חם, משמרת בוקר 7:45 (טיוטה)' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' })).toBeNull();
+});
+
+test('people board: a published shift is no longer hatched; a change shows in the top bar', () => {
+  renderBoard();
+  fireEvent.click(screen.getByRole('button', { name: 'פס חם, משמרת בוקר: פתוחה' }));
+  fireEvent.click(screen.getByRole('button', { name: 'אופק: מעדיף' }));
+  fireEvent.click(screen.getByRole('button', { name: 'פרסום הסידור' }));
+  expect(screen.getByRole('button', { name: 'אופק: פס חם, משמרת בוקר 7:45' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'פס קר, משמרת בוקר: פתוחה' }));
+  fireEvent.click(screen.getByRole('button', { name: 'קסם ברכה: יכול' }));
+  expect(screen.getByText('1 שינויים שלא פורסמו')).toBeInTheDocument();
 });

@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare, ChevronDown, Plus } from 'lucide-react';
+import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare, Plus } from 'lucide-react';
 import { Button, Sheet, SkeletonList } from '../ui';
 import { UndoToast } from '../PrepCelebrations';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
 import {
   SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATIONS, SCHEDULE_STATION_INFO, DAY_NAMES, AVAIL, ADMIN_DOCS, PUBLIC_DOCS,
-  weekDays, weekLabel, shortDate, iso, shiftKey, shiftStart, slotStart, defaultStart, fmtTime, STATION_STARTS, OPTIONAL_STATIONS, DAY_LETTERS,
+  weekDays, weekLabel, shortDate, iso, shiftKey, shiftStart, slotStart, defaultStart, fmtTime, OPTIONAL_STATIONS, DAY_LETTERS,
 } from '../../data/schedule';
 import { allSlots, autoAssign, blockReason, availabilityOf, countFor, scheduleWarnings, publishedSlots, publishedDetails, applyRules, withNoteDetails } from '../../utils/scheduler';
 import { collectNotes, notesChanged, activeRules, ruleId } from '../../utils/scheduleNotes';
 import { readNotes } from '../../utils/scheduleNotesApi';
 import NotesReview from './NotesReview';
 import { SubmissionDetail } from './Submissions';
-import { StationDot } from './parts';
+import { StationDot, Tabs } from './parts';
+import { PeopleGrid, PeopleDay } from './PeopleGrid';
 
 const TOAST_MS = 5000;
 const WIDE_QUERY = '(min-width: 1024px)';
@@ -63,6 +64,10 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const closeReview = () => { readRef.current += 1; setReview(null); };
   const [cookId, setCookId] = useState(null); // cook whose submission is open
   const [noteDay, setNoteDay] = useState(null); // day index whose note is being written
+  const [view, setView] = useState('stations'); // 'stations': shifts under their station; 'people': a row per cook
+  const [cellPick, setCellPick] = useState(null); // { id, day }: placing a cook from their empty day cell
+  const [phoneDay, setPhoneDay] = useState(() => Math.max(0, weekDays(week).indexOf(iso(new Date()))));
+  const checksRef = useRef(null);
   const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times }), [profiles, availability, assignments, rules, times]);
   const autoCount = slots.filter(s => assignments[s.key]?.auto).length;
 
@@ -239,11 +244,25 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
 
   const days = weekDays(week);
   const openSlotObj = openKey ? slots.find(sl => sl.key === openKey) : null;
-  const submitted = SCHEDULE_CHEFS.filter(c => availability[c.id]).length;
-  const slotFor = (slot, compact) => (
-    <Slot key={slot.key} slot={slot} missing={!!draft?.autoRan && !assignments[slot.key] && isRequired(slot)} a={assignments[slot.key]} start={slotStart(times, slot.day, slot.shift, slot.station)} selected={dragging} ctx={ctx} compact={compact} onTap={() => setOpenKey(slot.key)}
-      onDragStart={e => dragStart(e, assignments[slot.key].chefId, slot.key)} onDragEnd={dragEnd} onDrop={() => drop(slot)} />
-  );
+
+  const isMissing = slot => !!draft?.autoRan && !assignments[slot.key] && isRequired(slot);
+  // Hatched chip: this placement is not what the cooks see yet
+  const isDraft = key => {
+    const a = assignments[key];
+    if (!published || !a || a.auto) return !published;
+    return published.slots?.[key] !== a.chefId || !same(published.details?.[key], detailsToPublish[key]);
+  };
+  const slotChanges = published
+    ? [...new Set([...Object.keys(published.slots || {}), ...Object.keys(toPublish)])]
+      .filter(k => published.slots?.[k] !== toPublish[k] || !same(published.details?.[k], detailsToPublish[k])).length
+    : 0;
+  const publishDisabled = autoCount > 0 || !Object.keys(toPublish).length || (published && !changedSincePublish) || !!publishedState.error;
+  const grid = {
+    openSlot: s => setOpenKey(s.key),
+    cook: id => setCookId(id),
+    cell: (id, day, station) => setCellPick({ id, day, station }),
+    dragStart, dragEnd, drop,
+  };
 
   // On a computer the actions sit beside the table, on a phone above the days
   const actions = (
@@ -256,162 +275,88 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     </div>
   );
 
-  return (
-    <div className="space-y-4">
-      {/* Cooks: shifts so far, across the full width. On a computer, drag a name onto a slot. */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
-          {SCHEDULE_CHEFS.map(c => {
-            const sent = !!availability[c.id];
-            return (
-              <button
-                type="button"
-                key={c.id}
-                onClick={() => setCookId(c.id)}
-                draggable
-                onDragStart={e => dragStart(e, c.id)}
-                onDragEnd={dragEnd}
-                className="min-h-[48px] px-3 rounded-xl flex items-center gap-2 text-base font-semibold cursor-pointer"
-                style={{ background: 'var(--bg-card-solid)', color: sent ? '#fff' : 'var(--text-2)', border: '1px solid var(--border)' }}
-              >
-                {c.displayName}
-                <span className="tabular-nums font-medium" style={{ opacity: 0.7 }}>
-                  {sent ? `${countFor(assignments, c.id)}/${profiles[c.id]?.max ?? 6}` : 'לא הגיש'}
-                </span>
-                {availability[c.id]?.note && <MessageSquare size={15} strokeWidth={2} aria-label="יש הערה" style={{ color: '#F59E0B' }} />}
-              </button>
-            );
-          })}
-        </div>
-        <p className="text-base text-text-secondary">
-          לוחצים על שם כדי לראות מה הוגש. לוחצים על משבצת ובוחרים טבח מהרשימה (במחשב אפשר גם לגרור). הגישו <span className="tabular-nums">{submitted}</span> מתוך <span className="tabular-nums">{SCHEDULE_CHEFS.length}</span>.
-        </p>
-      </div>
-
-      {!wide && actions}
-
+  const card = { background: 'var(--bg-card-solid)', border: '1px solid var(--border)' };
+  const checksCard = (
+    <div ref={checksRef} className="rounded-xl px-5 py-4 space-y-2" style={card}>
+      <div className="text-h3 text-text-primary">בדיקות</div>
+      <p className="text-base text-text-secondary">
+        {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
+      </p>
+      {marked.length > 0 && (
+        <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
+      )}
+      {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
+      {problems.length === 0
+        ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
+        : problems.map((w, i) => (
+            <p key={i} className="flex items-start gap-2 text-base" style={{ color: w.level === 'error' ? '#F87171' : '#F59E0B' }}>
+              <AlertTriangle size={18} strokeWidth={1.75} className="flex-shrink-0 mt-1" />{w.text}
+            </p>
+          ))}
+    </div>
+  );
+  // Top bar, as in 7shifts: status, warnings, publish
+  const amber = '#F59E0B';
+  const status = !published ? { text: 'טיוטה · עוד לא פורסם', color: amber }
+    : changedSincePublish ? { text: slotChanges ? `${slotChanges} שינויים שלא פורסמו` : 'יש שינויים שלא פורסמו', color: amber }
+    : { text: 'פורסם', color: '#5ee3a8' };
+  const topBar = (
+    <div className="rounded-xl px-4 py-3 flex flex-wrap items-center gap-3" style={card}>
+      <span className="min-h-[40px] px-3 rounded-lg flex items-center text-base font-semibold" style={{ color: status.color, border: `1px solid ${status.color}` }}>{status.text}</span>
+      <button type="button" onClick={() => checksRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+        className="min-h-[40px] px-3 rounded-lg flex items-center gap-1.5 text-base"
+        style={{ color: problems.length ? (problems.some(w => w.level === 'error') ? '#F87171' : amber) : '#5ee3a8', border: '1px solid var(--border)' }}>
+        {problems.length ? <><AlertTriangle size={16} strokeWidth={1.75} /><span className="tabular-nums">{problems.length}</span> אזהרות</> : 'אין אזהרות'}
+      </button>
+      {published && <span className="text-base text-text-tertiary">פורסם: <span className="tabular-nums">{stamp(published.publishedAt)}</span></span>}
+      <div className="flex-1" />
+      {autoCount > 0 && <span className="text-base text-text-secondary">קודם לאשר או למחוק <span className="tabular-nums">{autoCount}</span> הצעות</span>}
+      <Button icon={Send} onClick={publish} disabled={publishDisabled}>{published ? 'פרסום השינויים' : 'פרסום הסידור'}</Button>
+      {publishedState.error && <p className="w-full text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
+    </div>
+  );
+  const gridProps = { days, slots, assignments, profiles, availability, times, isDraft, missing: isMissing, ctx, on: grid };
+  const peopleView = (
+    <>
+      {topBar}
       {wide ? (
-        <div className="grid gap-4 items-start" style={{ gridTemplateColumns: 'minmax(0,1fr) 300px' }}>
-          <WeekGrid days={days} slots={slots} assignments={assignments} dayNotes={dayNotes} onDayNote={setNoteDay} times={times} onTime={setTimeKey} renderSlot={slot => slotFor(slot, true)} />
-          <div className="space-y-4">
-            {actions}
-            {/* Checks */}
-            <div className="rounded-xl px-5 py-4 space-y-2" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-              <div className="text-h3 text-text-primary">בדיקות</div>
-              <p className="text-base text-text-secondary">
-                {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
-              </p>
-              {marked.length > 0 && (
-                <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
-              )}
-              {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
-              {problems.length === 0
-                ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
-                : problems.map((w, i) => (
-                    <p key={i} className="flex items-start gap-2 text-base" style={{ color: w.level === 'error' ? '#F87171' : '#F59E0B' }}>
-                      <AlertTriangle size={18} strokeWidth={1.75} className="flex-shrink-0 mt-1" />{w.text}
-                    </p>
-                  ))}
-            </div>
-
-
-            {/* Publish */}
-            <div className="rounded-xl px-5 py-4 space-y-3" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-h3 text-text-primary">פרסום לטבחים</span>
-                {!published ? <span className="text-base" style={{ color: '#F59E0B' }}>עוד לא פורסם</span>
-                  : changedSincePublish ? <span className="text-base" style={{ color: '#F59E0B' }}>יש שינויים שלא פורסמו</span>
-                  : <span className="text-base" style={{ color: '#5ee3a8' }}>פורסם</span>}
+        <div className="grid gap-4 items-start" style={{ gridTemplateColumns: 'minmax(0,1fr) 280px' }}>
+          <PeopleGrid {...gridProps} mode={view} dragging={dragging}
+            renderDayHead={d => (
+              <div className="space-y-1">
+                {SCHEDULE_SHIFTS.map(sh => <TimeChip key={sh.id} day={d} shift={sh.id} times={times} onTap={setTimeKey} compact />)}
+                <DayNoteButton day={d} text={dayNotes[d]} onTap={setNoteDay} compact />
               </div>
-              {published && <p className="text-base text-text-secondary">פורסם לאחרונה: <span className="tabular-nums">{stamp(published.publishedAt)}</span></p>}
-              {autoCount > 0
-                ? <p className="text-base text-text-secondary">קודם צריך לאשר או למחוק את <span className="tabular-nums">{autoCount}</span> ההצעות האוטומטיות.</p>
-                : <p className="text-base text-text-secondary">אחרי הפרסום כל טבח רואה את המשמרות שלו במסך הבית.</p>}
-              <Button fullWidth icon={Send} onClick={publish} disabled={autoCount > 0 || !Object.keys(toPublish).length || (published && !changedSincePublish) || !!publishedState.error}>
-                {published ? 'עדכון הסידור' : 'פרסום הסידור'}
-              </Button>
-              {publishedState.error && <p className="text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
-            </div>
-          </div>
+            )} />
+          <div className="space-y-4">{actions}{checksCard}</div>
         </div>
       ) : (
         <>
-        {/* Days */}
-        {days.map((isoDay, d) => (
-          <div key={isoDay} className="rounded-xl px-4 py-4 space-y-3" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-            <div className="text-h3 text-text-primary">{DAY_NAMES[d]} <span className="text-base font-normal text-text-tertiary tabular-nums">{shortDate(isoDay)}</span></div>
-            <DayNoteButton day={d} text={dayNotes[d]} onTap={setNoteDay} />
-            {SCHEDULE_SHIFTS.map(sh => {
-              const shiftSlots = slots.filter(s => s.day === d && s.shift === sh.id && s.station !== 'trainee');
-              if (!shiftSlots.length) return null;
-              return (
-                <div key={sh.id} className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-base text-text-secondary">{sh.name}</span>
-                    <TimeChip day={d} shift={sh.id} times={times} onTap={setTimeKey} />
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {shiftSlots.map(slot => slotFor(slot, false))}
-                  </div>
-                </div>
-              );
-            })}
-            {slots.some(s => s.day === d && s.station === 'trainee') && (
-              <TraineeFold count={slots.filter(s => s.day === d && s.station === 'trainee' && assignments[s.key]).length}>
-                {SCHEDULE_SHIFTS.map(sh => {
-                  const trainees = slots.filter(s => s.day === d && s.shift === sh.id && s.station === 'trainee');
-                  if (!trainees.length) return null;
-                  return (
-                    <div key={sh.id} className="space-y-2">
-                      <span className="text-base text-text-secondary">{sh.name}</span>
-                      <div className="grid grid-cols-4 gap-2">{trainees.map(s => slotFor(s, false))}</div>
+          {actions}
+          <PeopleDay {...gridProps} mode={view} day={phoneDay} setDay={setPhoneDay}
+            dayHead={(
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {SCHEDULE_SHIFTS.map(sh => (
+                    <div key={sh.id} className="flex items-center justify-between gap-2">
+                      <span className="text-base text-text-secondary">{sh.short}</span>
+                      <TimeChip day={phoneDay} shift={sh.id} times={times} onTap={setTimeKey} />
                     </div>
-                  );
-                })}
-              </TraineeFold>
-            )}
-          </div>
-        ))}
-
-        {/* Checks */}
-        <div className="rounded-xl px-5 py-4 space-y-2" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-          <div className="text-h3 text-text-primary">בדיקות</div>
-          <p className="text-base text-text-secondary">
-            {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
-          </p>
-          {marked.length > 0 && (
-            <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
-          )}
-          {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
-          {problems.length === 0
-            ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
-            : problems.map((w, i) => (
-                <p key={i} className="flex items-start gap-2 text-base" style={{ color: w.level === 'error' ? '#F87171' : '#F59E0B' }}>
-                  <AlertTriangle size={18} strokeWidth={1.75} className="flex-shrink-0 mt-1" />{w.text}
-                </p>
-              ))}
-        </div>
-
-
-        {/* Publish */}
-        <div className="rounded-xl px-5 py-4 space-y-3" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-h3 text-text-primary">פרסום לטבחים</span>
-            {!published ? <span className="text-base" style={{ color: '#F59E0B' }}>עוד לא פורסם</span>
-              : changedSincePublish ? <span className="text-base" style={{ color: '#F59E0B' }}>יש שינויים שלא פורסמו</span>
-              : <span className="text-base" style={{ color: '#5ee3a8' }}>פורסם</span>}
-          </div>
-          {published && <p className="text-base text-text-secondary">פורסם לאחרונה: <span className="tabular-nums">{stamp(published.publishedAt)}</span></p>}
-          {autoCount > 0
-            ? <p className="text-base text-text-secondary">קודם צריך לאשר או למחוק את <span className="tabular-nums">{autoCount}</span> ההצעות האוטומטיות.</p>
-            : <p className="text-base text-text-secondary">אחרי הפרסום כל טבח רואה את המשמרות שלו במסך הבית.</p>}
-          <Button fullWidth icon={Send} onClick={publish} disabled={autoCount > 0 || !Object.keys(toPublish).length || (published && !changedSincePublish) || !!publishedState.error}>
-            {published ? 'עדכון הסידור' : 'פרסום הסידור'}
-          </Button>
-          {publishedState.error && <p className="text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
-        </div>
+                  ))}
+                </div>
+                <DayNoteButton day={phoneDay} text={dayNotes[phoneDay]} onTap={setNoteDay} />
+              </div>
+            )} />
+          {checksCard}
         </>
       )}
+    </>
+  );
+
+  return (
+    <div className="space-y-4">
+      <Tabs tabs={[{ id: 'stations', label: 'לפי פסים' }, { id: 'people', label: 'לפי טבחים' }]} value={view} onChange={setView} />
+      {peopleView}
 
       <Sheet open={!!openSlotObj} onClose={() => setOpenKey(null)} title={openSlotObj ? slotTitle(openSlotObj, days) : ''}>
         {openSlotObj && (
@@ -457,6 +402,12 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
         {review && (
           <NotesReview review={review} confirmLabel={review.mode === 'fill' ? 'שבץ לפי זה' : 'שמירה'} onToggle={toggleRule} onConfirm={confirmReview}
             onSkip={() => { fill(rules, undefined, ' · ההערות לא נקראו'); closeReview(); }} />
+        )}
+      </Sheet>
+      <Sheet open={!!cellPick} onClose={() => setCellPick(null)} title={cellPick ? `${nameOf(cellPick.id)} · ${DAY_NAMES[cellPick.day]} ${shortDate(days[cellPick.day])}` : ''}>
+        {cellPick && (
+          <CellPicker cookId={cellPick.id} day={cellPick.day} station={cellPick.station} slots={slots} ctx={ctx} times={times}
+            onPick={slot => { place(slot, cellPick.id); setCellPick(null); }} />
         )}
       </Sheet>
       <UndoToast toast={toast} onUndo={handleUndo} />
@@ -546,139 +497,10 @@ function SlotDetails({ current, start, onSave }) {
   );
 }
 
-function Slot({ slot, missing, a, start, selected, ctx, compact, onTap, onDragStart, onDragEnd, onDrop }) {
-  const info = SCHEDULE_STATION_INFO[slot.station];
-  let style = { background: 'var(--bg-inset)', border: '1px dashed var(--border-strong, rgba(255,255,255,0.18))', color: 'var(--text-dis)' };
-  if (missing) style = { background: 'rgba(248,113,113,0.14)', border: '2px solid #F87171', color: '#F87171' };
-  if (a) style = a.auto
-    ? { background: 'rgba(245,158,11,0.10)', border: '1.5px dashed #F59E0B', color: '#fff' }
-    : { background: 'var(--bg-elevated, #272727)', border: '1px solid var(--border-strong, rgba(255,255,255,0.18))', color: '#fff' };
-
-  let dim = false;
-  if (selected) {
-    if (a?.chefId === selected) style = { ...style, outline: '2px solid #fff', outlineOffset: 1 };
-    else if (blockReason(selected, slot, ctx)) dim = true;
-    else {
-      const pref = availabilityOf(selected, slot, ctx) === AVAIL.PREFER;
-      style = pref
-        ? { background: '#10B981', border: '1.5px solid #10B981', color: '#0b2a1e' }
-        : { background: 'rgba(16,185,129,0.10)', border: '1.5px solid rgba(16,185,129,0.5)', color: a ? '#fff' : '#7fd3a3' };
-    }
-  }
-
-  const who = a ? (compact ? nameOf(a.chefId).split(' ')[0] : nameOf(a.chefId)) : missing ? 'חסר' : 'ריק';
-  return (
-    <button
-      type="button"
-      onClick={onTap}
-      draggable={!!a}
-      onDragStart={a ? onDragStart : undefined}
-      onDragEnd={onDragEnd}
-      onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
-      onDrop={e => { e.preventDefault(); onDrop(); }}
-      title={[a?.time && a.time !== start ? `הגעה ${fmtTime(a.time)}` : '', a?.note, a?.reason].filter(Boolean).join(' · ') || undefined}
-      aria-label={`${info.name}: ${a ? nameOf(a.chefId) : missing ? 'חסר' : 'ריק'}${a?.auto ? ' (הצעה)' : ''}`}
-      className={`${compact ? 'min-h-[40px] w-full' : 'min-h-[60px]'} px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-opacity duration-150 min-w-0`}
-      style={{ ...style, opacity: dim ? 0.35 : 1 }}
-    >
-      {!compact && <span className="flex items-center gap-1 text-xs whitespace-nowrap" style={{ opacity: 0.85 }}><StationDot station={slot.station} size={8} />{info.name.replace('פס ', '')}</span>}
-      <span className="text-base font-semibold truncate max-w-full">{who}</span>
-      {a && (a.time || a.note) && (
-        <span className="flex items-center gap-1 text-xs font-semibold max-w-full min-w-0" style={{ color: '#F59E0B' }}>
-          {a.time && <span className="tabular-nums">{fmtTime(a.time)}</span>}
-          {a.note && (compact || a.time ? <MessageSquare size={11} strokeWidth={2} className="flex-shrink-0" /> : <span className="truncate font-medium">{a.note}</span>)}
-        </span>
-      )}
-    </button>
-  );
-}
-
 // "6.12 14:30"
 function stamp(isoTime) {
   const t = new Date(isoTime);
   return `${t.getDate()}.${t.getMonth() + 1} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-}
-
-// The whole week in one table: days across, each shift's stations down the side.
-function WeekGrid({ days, slots, assignments, dayNotes, onDayNote, times, onTime, renderSlot }) {
-  const cols = { gridTemplateColumns: '92px repeat(7, minmax(0, 1fr))' };
-  const todayIso = iso(new Date());
-  return (
-    <div className="rounded-xl p-3 space-y-1" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-      <div className="grid gap-1.5 items-end" style={cols}>
-        <div />
-        {days.map((isoDay, d) => (
-          <div key={isoDay} className="text-center pb-1">
-            <div className="text-base font-semibold" style={{ color: isoDay === todayIso ? '#5ee3a8' : undefined }}>{DAY_NAMES[d]}</div>
-            <div className="text-sm text-text-tertiary tabular-nums">{shortDate(isoDay)}</div>
-            <DayNoteButton day={d} text={dayNotes[d]} onTap={onDayNote} compact />
-          </div>
-        ))}
-      </div>
-      {SCHEDULE_SHIFTS.map(sh => {
-        const stations = SCHEDULE_STATIONS.filter(st => st !== 'trainee' && slots.some(s => s.shift === sh.id && s.station === st));
-        if (!stations.length) return null;
-        return (
-          <div key={sh.id} className="space-y-1 pt-2" style={{ borderTop: '1px solid var(--border)' }}>
-            <div className="grid gap-1.5 items-center" style={cols}>
-              <div className="text-base font-medium text-text-secondary">{sh.name}</div>
-              {days.map((isoDay, d) => <TimeChip key={isoDay} day={d} shift={sh.id} times={times} onTap={onTime} compact />)}
-            </div>
-            {stations.map(st => (
-              <div key={st} className="grid gap-1.5" style={cols}>
-                <div className="flex items-center gap-1.5 text-sm text-text-secondary min-w-0">
-                  <StationDot station={st} size={8} /><span className="truncate">{SCHEDULE_STATION_INFO[st].name}</span>
-                  {STATION_STARTS[`${sh.id}-${st}`] && <span className="tabular-nums text-text-tertiary">{fmtTime(STATION_STARTS[`${sh.id}-${st}`])}</span>}
-                </div>
-                {days.map((isoDay, d) => {
-                  const cell = slots.filter(s => s.day === d && s.shift === sh.id && s.station === st);
-                  return (
-                    <div key={isoDay} className="flex flex-col gap-1 min-w-0">
-                      {cell.length ? cell.map(renderSlot) : <div className="min-h-[40px] rounded-xl" style={{ background: 'rgba(255,255,255,0.02)' }} />}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        );
-      })}
-      {slots.some(s => s.station === 'trainee') && (
-        <TraineeFold count={slots.filter(s => s.station === 'trainee' && assignments[s.key]).length}>
-          {SCHEDULE_SHIFTS.map(sh => {
-            if (!slots.some(s => s.shift === sh.id && s.station === 'trainee')) return null;
-            return (
-              <div key={sh.id} className="grid gap-1.5" style={cols}>
-                <div className="flex items-center gap-1.5 text-sm text-text-secondary min-w-0">
-                  <StationDot station="trainee" size={8} /><span className="truncate">{sh.name}</span>
-                </div>
-                {days.map((isoDay, d) => (
-                  <div key={isoDay} className="flex flex-col gap-1 min-w-0">
-                    {slots.filter(s => s.day === d && s.shift === sh.id && s.station === 'trainee').map(renderSlot)}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-        </TraineeFold>
-      )}
-    </div>
-  );
-}
-
-// Trainee slots sit at the end, closed until tapped; the title says how many are placed.
-function TraineeFold({ count, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="space-y-2 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
-      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open}
-        className="w-full min-h-[48px] flex items-center justify-between gap-2 text-base text-text-secondary">
-        <span>{SCHEDULE_STATION_INFO.trainee.name}{count > 0 && <span className="tabular-nums"> ({count})</span>}</span>
-        <ChevronDown size={20} strokeWidth={1.75} className="transition-transform duration-150" style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
-      </button>
-      {open && children}
-    </div>
-  );
 }
 
 function slotTitle(slot, days) {
@@ -746,6 +568,37 @@ function CookPicker({ slot, current, start, ctx, onPick, onClear, onClose, onSav
       })}
       {current && <Button variant="danger" fullWidth size="sm" onClick={onClear}>הוצאת {nameOf(current.chefId)} מהמשבצת</Button>}
       <p className="text-sm text-text-tertiary pt-1">אפשר לבחור גם מי שמסומן באדום. אחרי השיבוץ יופיע כפתור ביטול.</p>
+    </div>
+  );
+}
+
+// From a cook's empty day cell: the day's open slots, colored by what this cook submitted.
+function CellPicker({ cookId, day, station, slots, ctx, times, onPick }) {
+  const order = { morning: 0, evening: 1 };
+  const open = slots.filter(s => s.day === day && !ctx.assignments[s.key])
+    // The station of the row that was tapped comes first
+    .sort((a, b) => (b.station === station) - (a.station === station) || order[a.shift] - order[b.shift] || SCHEDULE_STATIONS.indexOf(a.station) - SCHEDULE_STATIONS.indexOf(b.station));
+  if (!open.length) return <p className="text-lg text-text-secondary">אין משבצות פתוחות ביום הזה. אפשר להוסיף משבצות בלשונית כוח אדם.</p>;
+  return (
+    <div className="space-y-2">
+      {open.map(slot => {
+        const o = cookOptions(slot, ctx).find(x => x.id === cookId);
+        const look = KIND_LOOK[o.kind];
+        const sh = SCHEDULE_SHIFTS.find(x => x.id === slot.shift);
+        return (
+          <button key={slot.key} type="button" onClick={() => onPick(slot)} aria-label={`${SCHEDULE_STATION_INFO[slot.station].name}, ${sh.name}: ${o.label}`}
+            className="w-full min-h-[64px] px-4 rounded-xl flex items-center justify-between gap-3 text-right transition-opacity duration-150 active:opacity-80"
+            style={{ color: '#fff', ...look.row }}>
+            <span className="min-w-0 flex items-center gap-2">
+              <StationDot station={slot.station} />
+              <span className="text-lg font-semibold truncate">{SCHEDULE_STATION_INFO[slot.station].name}</span>
+              <span className="text-base tabular-nums" style={{ opacity: 0.75 }}>{sh.short} {fmtTime(slotStart(times, slot.day, slot.shift, slot.station))}</span>
+            </span>
+            <span className={`flex-shrink-0 text-base ${o.kind === 'pref' ? 'font-bold' : 'font-medium'}`} style={{ color: look.label }}>{o.label}</span>
+          </button>
+        );
+      })}
+      <p className="text-sm text-text-tertiary pt-1">אפשר לבחור גם משבצת שמסומנת באדום. אחרי השיבוץ יופיע כפתור ביטול.</p>
     </div>
   );
 }
