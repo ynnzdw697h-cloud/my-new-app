@@ -67,7 +67,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const [view, setView] = useState('stations'); // 'stations': shifts under their station; 'people': a row per cook
   const [cellPick, setCellPick] = useState(null); // { id, day }: placing a cook from their empty day cell
   const [phoneDay, setPhoneDay] = useState(() => Math.max(0, weekDays(week).indexOf(iso(new Date()))));
-  const checksRef = useRef(null);
+  const [showChecks, setShowChecks] = useState(false);
   const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times }), [profiles, availability, assignments, rules, times]);
   const autoCount = slots.filter(s => assignments[s.key]?.auto).length;
 
@@ -266,7 +266,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
 
   // On a computer the actions sit beside the table, on a phone above the days
   const actions = (
-    <div className={wide ? 'flex flex-col gap-2 items-stretch' : 'flex flex-wrap gap-2'}>
+    <div className="flex flex-wrap items-center gap-2">
       <Button variant="secondary" size="sm" icon={Wand2} onClick={runAuto}>שיבוץ אוטומטי</Button>
       {autoCount > 0 && <Button variant="secondary" size="sm" icon={CheckCheck} onClick={approveAll}>אישור {autoCount} הצעות</Button>}
       {autoCount > 0 && <Button variant="ghost" size="sm" icon={X} onClick={clearAuto}>מחיקת הצעות</Button>}
@@ -276,19 +276,37 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   );
 
   const card = { background: 'var(--bg-card-solid)', border: '1px solid var(--border)' };
+  // The same problem of one cook on many shifts is one line: "קסם ברכה: הגיע למקסימום (6) · א׳ בוקר, ג׳ בוקר"
+  const problemGroups = [];
+  const byCook = new Map();
+  problems.forEach(w => {
+    const a = w.key && assignments[w.key];
+    const why = a ? w.text.slice(w.text.lastIndexOf(': ') + 2) : null;
+    if (!why) { problemGroups.push(w); return; }
+    const g = `${a.chefId}|${why}`;
+    const slot = slots.find(x => x.key === w.key);
+    const when = `${DAY_LETTERS[slot.day]} ${SCHEDULE_SHIFTS.find(x => x.id === slot.shift).short}`;
+    if (byCook.has(g)) { byCook.get(g).when.push(when); return; }
+    const item = { level: w.level, chef: a.chefId, why, when: [when] };
+    byCook.set(g, item);
+    problemGroups.push(item);
+  });
+  problemGroups.forEach(g => { if (g.chef) g.text = `${nameOf(g.chef)}: ${g.why} · ${g.when.join(', ')}`; });
   const checksCard = (
-    <div ref={checksRef} className="rounded-xl px-5 py-4 space-y-2" style={card}>
-      <div className="text-h3 text-text-primary">בדיקות</div>
+    <div className="space-y-3">
       <p className="text-base text-text-secondary">
         {emptyCount ? <><span className="tabular-nums">{emptyCount}</span> משבצות עוד ריקות.</> : 'כל המשבצות מלאות.'}
       </p>
       {marked.length > 0 && (
-        <p className="text-base" style={{ color: '#F87171' }}>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</p>
+        <p className="text-base" style={{ color: '#F87171' }}>
+          {marked.length <= 4 ? <>חסרות <span className="tabular-nums">{marked.length}</span>: {marked.map(missingName).join(', ')}.</>
+            : <>חסרות <span className="tabular-nums">{marked.length}</span> משבצות. הן מסומנות באדום בלוח.</>}
+        </p>
       )}
       {stored && notesChanged(notes, stored) && <p className="text-base" style={{ color: '#F59E0B' }}>יש הערות שהשתנו מאז האישור. "שיבוץ אוטומטי" יקרא אותן.</p>}
-      {problems.length === 0
+      {problemGroups.length === 0
         ? <p className="text-base" style={{ color: '#5ee3a8' }}>אין בעיות בשיבוץ.</p>
-        : problems.map((w, i) => (
+        : problemGroups.map((w, i) => (
             <p key={i} className="flex items-start gap-2 text-base" style={{ color: w.level === 'error' ? '#F87171' : '#F59E0B' }}>
               <AlertTriangle size={18} strokeWidth={1.75} className="flex-shrink-0 mt-1" />{w.text}
             </p>
@@ -300,16 +318,29 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const status = !published ? { text: 'טיוטה · עוד לא פורסם', color: amber }
     : changedSincePublish ? { text: slotChanges ? `${slotChanges} שינויים שלא פורסמו` : 'יש שינויים שלא פורסמו', color: amber }
     : { text: 'פורסם', color: '#5ee3a8' };
+  const viewSwitch = (
+    <div role="tablist" aria-label="תצוגה" className="flex p-1 rounded-lg" style={{ background: 'var(--bg-inset)', border: '1px solid var(--border)' }}>
+      {[{ id: 'stations', label: 'לפי פסים' }, { id: 'people', label: 'לפי טבחים' }].map(t => (
+        <button key={t.id} type="button" role="tab" aria-selected={view === t.id} onClick={() => setView(t.id)}
+          className="min-h-[36px] px-3 rounded-md text-base font-medium transition-colors duration-150"
+          style={{ background: view === t.id ? 'var(--bg-elevated, #272727)' : 'transparent', color: view === t.id ? '#fff' : 'var(--text-2)' }}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
   const topBar = (
     <div className="rounded-xl px-4 py-3 flex flex-wrap items-center gap-3" style={card}>
+      {wide && viewSwitch}
       <span className="min-h-[40px] px-3 rounded-lg flex items-center text-base font-semibold" style={{ color: status.color, border: `1px solid ${status.color}` }}>{status.text}</span>
-      <button type="button" onClick={() => checksRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+      <button type="button" onClick={() => setShowChecks(true)}
         className="min-h-[40px] px-3 rounded-lg flex items-center gap-1.5 text-base"
-        style={{ color: problems.length ? (problems.some(w => w.level === 'error') ? '#F87171' : amber) : '#5ee3a8', border: '1px solid var(--border)' }}>
-        {problems.length ? <><AlertTriangle size={16} strokeWidth={1.75} /><span className="tabular-nums">{problems.length}</span> אזהרות</> : 'אין אזהרות'}
+        style={{ color: problemGroups.length ? (problemGroups.some(w => w.level === 'error') ? '#F87171' : amber) : '#5ee3a8', border: '1px solid var(--border)' }}>
+        {problemGroups.length ? <><AlertTriangle size={16} strokeWidth={1.75} /><span className="tabular-nums">{problemGroups.length}</span> אזהרות</> : 'אין אזהרות'}
       </button>
       {published && <span className="text-base text-text-tertiary">פורסם: <span className="tabular-nums">{stamp(published.publishedAt)}</span></span>}
       <div className="flex-1" />
+      {wide && actions}
       {autoCount > 0 && <span className="text-base text-text-secondary">קודם לאשר או למחוק <span className="tabular-nums">{autoCount}</span> הצעות</span>}
       <Button icon={Send} onClick={publish} disabled={publishDisabled}>{published ? 'פרסום השינויים' : 'פרסום הסידור'}</Button>
       {publishedState.error && <p className="w-full text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
@@ -320,16 +351,10 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     <>
       {topBar}
       {wide ? (
-        <div className="grid gap-4 items-start" style={{ gridTemplateColumns: 'minmax(0,1fr) 280px' }}>
+        <>
           <PeopleGrid {...gridProps} mode={view} dragging={dragging}
-            renderDayHead={d => (
-              <div className="space-y-1">
-                {SCHEDULE_SHIFTS.map(sh => <TimeChip key={sh.id} day={d} shift={sh.id} times={times} onTap={setTimeKey} compact />)}
-                <DayNoteButton day={d} text={dayNotes[d]} onTap={setNoteDay} compact />
-              </div>
-            )} />
-          <div className="space-y-4">{actions}{checksCard}</div>
-        </div>
+            renderDayHead={d => <DayHead day={d} times={times} note={dayNotes[d]} onTime={setTimeKey} onNote={setNoteDay} />} />
+        </>
       ) : (
         <>
           {actions}
@@ -347,7 +372,6 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
                 <DayNoteButton day={phoneDay} text={dayNotes[phoneDay]} onTap={setNoteDay} />
               </div>
             )} />
-          {checksCard}
         </>
       )}
     </>
@@ -355,7 +379,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
 
   return (
     <div className="space-y-4">
-      <Tabs tabs={[{ id: 'stations', label: 'לפי פסים' }, { id: 'people', label: 'לפי טבחים' }]} value={view} onChange={setView} />
+      {!wide && <Tabs tabs={[{ id: 'stations', label: 'לפי פסים' }, { id: 'people', label: 'לפי טבחים' }]} value={view} onChange={setView} />}
       {peopleView}
 
       <Sheet open={!!openSlotObj} onClose={() => setOpenKey(null)} title={openSlotObj ? slotTitle(openSlotObj, days) : ''}>
@@ -410,7 +434,42 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
             onPick={slot => { place(slot, cellPick.id); setCellPick(null); }} />
         )}
       </Sheet>
+      <Sheet open={showChecks} onClose={() => setShowChecks(false)} title="בדיקות">{showChecks && checksCard}</Sheet>
       <UndoToast toast={toast} onUndo={handleUndo} />
+    </div>
+  );
+}
+
+// Week table head under the date: both arrival times as plain text, and the day's note. Tap to change.
+function DayHead({ day, times, note, onTime, onNote }) {
+  return (
+    <div className="flex flex-col items-center gap-0.5">
+      <div className="flex items-center justify-center gap-1 text-sm tabular-nums">
+        {SCHEDULE_SHIFTS.map((sh, i) => {
+          const t = shiftStart(times, day, sh.id);
+          const changed = t !== defaultStart(sh.id);
+          return (
+            <span key={sh.id} className="contents">
+              {i > 0 && <span aria-hidden="true" className="text-text-dis">·</span>}
+              <button type="button" onClick={() => onTime(shiftKey(day, sh.id))}
+                aria-label={`שעת הגעה ${DAY_NAMES[day]} ${sh.short}: ${fmtTime(t)}`}
+                className="min-h-[28px] px-1 rounded hover:bg-white/5" style={{ color: changed ? '#F59E0B' : 'var(--text-3, rgba(255,255,255,0.5))' }}>
+                {fmtTime(t)}
+              </button>
+            </span>
+          );
+        })}
+        <button type="button" onClick={() => onNote(day)} aria-label={`הערה ליום ${DAY_NAMES[day]}${note ? `: ${note}` : ''}`}
+          className="min-h-[28px] px-1 rounded hover:bg-white/5 flex items-center" style={{ color: note ? '#F59E0B' : 'var(--text-3, rgba(255,255,255,0.4))' }}>
+          <MessageSquare size={14} strokeWidth={1.75} />
+        </button>
+      </div>
+      {note && (
+        <button type="button" onClick={() => onNote(day)} tabIndex={-1} aria-hidden="true"
+          className="max-w-full px-2 rounded text-xs font-medium truncate" style={{ color: '#F59E0B', background: 'rgba(245,158,11,0.10)' }}>
+          {note}
+        </button>
+      )}
     </div>
   );
 }

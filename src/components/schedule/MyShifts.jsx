@@ -1,18 +1,29 @@
-import { ChevronLeft, CalendarCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronLeft, CalendarCheck, MessageSquare } from 'lucide-react';
+import { Sheet } from '../ui';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
 import { useChefId } from '../../hooks/useChefId';
 import {
-  SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATION_INFO, DAY_NAMES, PUBLIC_DOCS,
-  weekStartOf, nextWeekStart, weekDays, weekLabel, shortDate, submissionWeek, iso, slotKey, slotStart, defaultSlotStart, fmtTime,
+  SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATION_INFO, PUBLIC_DOCS,
+  weekStartOf, nextWeekStart, weekLabel, shortDate, submissionWeek, iso, defaultSlotStart, fmtTime,
 } from '../../data/schedule';
-import { addDays } from '../../data/shifts';
-import { shiftsOf } from '../../utils/scheduler';
-import { StationDot } from './parts';
+import { weekShifts, crewOf, dayWord, MyShiftRow, CrewList, MY_SCHEDULE_TAB } from './MySchedule';
 
 const nameOf = id => SCHEDULE_CHEFS.find(c => c.id === id)?.displayName || id;
-const MAX_ROWS = 6;
+const AMBER = '#F59E0B';
+const MORE_ROWS = 3;
 
-// Dashboard card: my next shifts from the published schedule, and a reminder to submit.
+// "בעוד 3 שעות" / "בעוד 40 דקות" / "התחיל ב-7:45"; only for the next 2 days
+function countdown(date, time, now = new Date()) {
+  const start = new Date(`${date}T${time}`);
+  const min = Math.round((start - now) / 60000);
+  if (min <= 0) return `התחיל ב-${fmtTime(time)}`;
+  if (min < 60) return `בעוד ${min} דקות`;
+  const h = Math.round(min / 60);
+  return h <= 48 ? (h === 1 ? 'בעוד שעה' : `בעוד ${h} שעות`) : '';
+}
+
+// Dashboard card: my next shift big, the ones after it, and a reminder to submit.
 export default function MyShifts({ user, onNavigate }) {
   const chefId = useChefId(user);
   if (!chefId || !SCHEDULE_CHEFS.some(c => c.id === chefId)) return null;
@@ -27,85 +38,92 @@ function MyShiftsCard({ chefId, onNavigate }) {
   const [settings, , settingsState] = useFirestoreDoc(PUBLIC_DOCS.settings, null);
   const submitWeek = submissionWeek(new Date(), settings?.deadline);
   const [mySubmit, , submitState] = useFirestoreDoc(PUBLIC_DOCS.availability(submitWeek, chefId), null);
+  const [open, setOpen] = useState(null);
 
   if (!thisState.loaded || !nextState.loaded || !settingsState.loaded || !submitState.loaded) return null;
 
   const today = iso(new Date());
-  const upcoming = [[thisWeek, pubThis], [nextWeek, pubNext]].flatMap(([week, pub]) => {
-    if (!pub) return [];
-    const days = weekDays(week);
-    return shiftsOf(pub.slots, chefId).map(s => {
-      const detail = pub.details?.[slotKey(s.day, s.shift, s.station, s.n)] || {};
-      return { ...s, date: days[s.day], time: detail.time || slotStart(pub.times, s.day, s.shift, s.station), note: detail.note, dayNote: pub.dayNotes?.[s.day] };
-    }).filter(s => s.date >= today);
-  });
-  const rows = upcoming.slice(0, MAX_ROWS);
+  const upcoming = [...weekShifts(thisWeek, pubThis, chefId, today), ...weekShifts(nextWeek, pubNext, chefId, today)];
   const notSubmitted = !mySubmit?.submittedAt;
-  // Weeks that were published without any shift for me
-  const emptyWeeks = [[thisWeek, pubThis], [nextWeek, pubNext]]
-    .filter(([week, pub]) => pub && !upcoming.some(s => weekDays(week).includes(s.date)) && addDays(week, 6) >= today)
-    .map(([week]) => week);
+  if (!upcoming.length && !notSubmitted && !pubThis && !pubNext) return null;
 
-  if (!rows.length && !notSubmitted && !emptyWeeks.length) return null;
-
-  const dayName = date => (date === today ? 'היום' : date === addDays(today, 1) ? 'מחר' : `יום ${DAY_NAMES[new Date(`${date}T12:00`).getDay()]}`);
+  const [next, ...rest] = upcoming;
+  const go = tab => { sessionStorage.setItem(MY_SCHEDULE_TAB, tab); onNavigate('my_schedule'); };
+  const pubOf = week => (week === thisWeek ? pubThis : pubNext);
+  const card = { background: 'var(--bg-card-solid)', border: '1px solid var(--border)' };
 
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-medium text-text-secondary px-1">המשמרות שלי</h2>
-      <div className="rounded-xl overflow-hidden" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-        {rows.map(s => {
-          const info = SCHEDULE_STATION_INFO[s.station];
-          return (
-            <div key={`${s.date}-${s.shift}-${s.station}`} className="px-4 py-3 min-h-[64px] space-y-0.5" style={{ borderBottom: '1px solid var(--border)' }}>
-              <div className="flex items-center gap-2 text-lg">
-                <span className="font-medium text-text-primary">{dayName(s.date)}</span>
-                <span className="text-text-tertiary tabular-nums">{shortDate(s.date)}</span>
-                <span className="text-text-secondary">· {SCHEDULE_SHIFTS.find(x => x.id === s.shift).short}</span>
-                <span className="tabular-nums font-medium" style={{ color: s.time !== defaultSlotStart(s.shift, s.station) ? '#F59E0B' : 'var(--text-2)' }}>{fmtTime(s.time)}</span>
-                <span className="mr-auto flex items-center gap-1.5 text-base text-text-secondary"><StationDot station={s.station} size={8} />{info.name}</span>
-              </div>
-              {s.dayNote && <div className="text-base font-medium" style={{ color: '#F59E0B' }}>{s.dayNote}</div>}
-              {s.note && <div className="text-base truncate" style={{ color: '#F59E0B' }}>{s.note}</div>}
-              {s.mates.length > 0 && <div className="text-base text-text-secondary truncate">עם {s.mates.map(nameOf).join(', ')}</div>}
+
+      {next && <NextShift s={next} today={today} onTap={() => setOpen(next)} />}
+      {!next && (pubThis || pubNext) && (
+        <div className="rounded-xl px-4 py-4 text-lg text-text-secondary" style={card}>אין לך משמרות בסידור שפורסם.</div>
+      )}
+
+      {(rest.length > 0 || pubThis || pubNext || notSubmitted) && (
+        <div className="rounded-xl overflow-hidden" style={card}>
+          {rest.length > 0 && (
+            <div className="px-4">
+              {rest.slice(0, MORE_ROWS).map(s => <MyShiftRow key={`${s.date}-${s.shift}-${s.station}`} s={s} today={today} onTap={() => setOpen(s)} />)}
             </div>
-          );
-        })}
-        {upcoming.length > MAX_ROWS && (
-          <div className="px-4 py-3 text-base text-text-secondary" style={{ borderBottom: '1px solid var(--border)' }}>
-            ועוד <span className="tabular-nums">{upcoming.length - MAX_ROWS}</span> משמרות
+          )}
+          {(pubThis || pubNext) && (
+            <button type="button" onClick={() => go('mine')} className="w-full text-right px-4 min-h-[56px] flex items-center gap-3 active:bg-white/5"
+              style={{ borderBottom: notSubmitted ? '1px solid var(--border)' : undefined }}>
+              <span className="flex-1 text-lg text-text-secondary">
+                {rest.length > MORE_ROWS ? <>עוד <span className="tabular-nums">{rest.length - MORE_ROWS}</span> משמרות · הסידור שלי</> : 'הסידור שלי'}
+              </span>
+              <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" />
+            </button>
+          )}
+          {notSubmitted && (
+            <button type="button" onClick={() => go('submit')} className="w-full text-right px-4 min-h-[64px] flex items-center gap-3 active:bg-white/5">
+              <CalendarCheck size={20} strokeWidth={1.5} className="flex-shrink-0" style={{ color: AMBER }} />
+              <span className="flex-1 min-w-0 text-lg text-text-primary">
+                עוד לא הגשת משמרות לשבוע <span className="tabular-nums" dir="ltr">{weekLabel(submitWeek)}</span>
+              </span>
+              <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
+
+      <Sheet open={!!open} onClose={() => setOpen(null)} title={open ? `${dayWord(open.date, today)} ${shortDate(open.date)} · ${SCHEDULE_SHIFTS.find(x => x.id === open.shift).name}` : ''}>
+        {open && (
+          <div className="space-y-3">
+            <p className="text-base text-text-secondary">מי עובד איתך</p>
+            <CrewList crew={crewOf(pubOf(open.week), open.day, open.shift)} me={chefId} />
           </div>
         )}
-        {emptyWeeks.map(week => (
-          <div key={week} className="px-4 py-3 min-h-[56px] flex items-center text-lg text-text-secondary" style={{ borderBottom: '1px solid var(--border)' }}>
-            אין לך משמרות בשבוע <span className="tabular-nums mr-1.5" dir="ltr">{weekLabel(week)}</span>
-          </div>
-        ))}
-        {(pubThis || pubNext) && (
-          <button
-            type="button"
-            onClick={() => onNavigate('team_schedule')}
-            className="w-full text-right px-4 min-h-[56px] flex items-center gap-3 active:bg-white/5"
-            style={{ borderBottom: notSubmitted ? '1px solid var(--border)' : undefined }}
-          >
-            <span className="flex-1 text-lg text-text-secondary">כל הסידור</span>
-            <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" />
-          </button>
-        )}
-        {notSubmitted && (
-          <button
-            type="button"
-            onClick={() => onNavigate('shift_submit')}
-            className="w-full text-right px-4 min-h-[64px] flex items-center gap-3 active:bg-white/5"
-          >
-            <CalendarCheck size={20} strokeWidth={1.5} className="flex-shrink-0" style={{ color: '#F59E0B' }} />
-            <span className="flex-1 min-w-0 text-lg text-text-primary">
-              עוד לא הגשת משמרות לשבוע <span className="tabular-nums" dir="ltr">{weekLabel(submitWeek)}</span>
-            </span>
-            <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" />
-          </button>
-        )}
-      </div>
+      </Sheet>
     </section>
+  );
+}
+
+// The next shift, big: when, where, how long until it starts, and who else is on.
+function NextShift({ s, today, onTap }) {
+  const info = SCHEDULE_STATION_INFO[s.station];
+  const changed = s.time !== defaultSlotStart(s.shift, s.station);
+  const left = countdown(s.date, s.time);
+  return (
+    <button type="button" onClick={onTap}
+      className="w-full text-right rounded-xl px-4 py-4 space-y-2 active:opacity-90"
+      style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)', borderInlineStart: `4px solid ${info.color}` }}>
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-base text-text-secondary">המשמרת הבאה · {dayWord(s.date, today)} <span className="tabular-nums">{shortDate(s.date)}</span></span>
+        {left && <span className="text-base text-text-secondary">{left}</span>}
+      </span>
+      <span className="flex items-end justify-between gap-3">
+        <span className="text-4xl font-bold tabular-nums leading-none" style={{ color: changed ? AMBER : '#fff' }}>{fmtTime(s.time)}</span>
+        <span className="flex items-center gap-2 text-lg font-semibold text-text-primary">
+          <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full" style={{ background: info.color }} />
+          {info.name} · {SCHEDULE_SHIFTS.find(x => x.id === s.shift).short}
+        </span>
+      </span>
+      {s.mates.length > 0 && <span className="block text-base text-text-secondary">עם {s.mates.map(nameOf).join(', ')}</span>}
+      {s.dayNote && <span className="block text-base font-medium" style={{ color: AMBER }}>{s.dayNote}</span>}
+      {s.note && <span className="flex items-center gap-1.5 text-base" style={{ color: AMBER }}><MessageSquare size={14} strokeWidth={2} className="flex-shrink-0" />{s.note}</span>}
+    </button>
   );
 }

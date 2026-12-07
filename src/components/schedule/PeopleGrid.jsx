@@ -84,7 +84,7 @@ export function cookDay(slots, assignments, chefId, day) {
 
 const initials = id => nameOf(id).split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('');
 
-function Avatar({ id, station, size = 40, open, missing }) {
+export function Avatar({ id, station, size = 40, open, missing }) {
   const color = missing ? RED : open ? 'rgba(255,255,255,0.3)' : colorOf(station);
   return (
     <span aria-hidden="true" className="flex-shrink-0 rounded-full flex items-center justify-center font-semibold"
@@ -98,10 +98,10 @@ function Avatar({ id, station, size = 40, open, missing }) {
   );
 }
 
-function GroupHeader({ station, count, span, label }) {
+export function GroupHeader({ station, count, span, label }) {
   const color = colorOf(station);
   return (
-    <div className="flex items-center gap-2 pt-4 pb-2" style={{ gridColumn: span, borderBottom: '1px solid var(--border)' }}>
+    <div className={`flex items-center gap-2 ${span ? 'pt-3 pb-1.5' : 'pt-4 pb-2'}`} style={{ gridColumn: span, borderBottom: '1px solid var(--border)' }}>
       <span aria-hidden="true" className="w-1 h-5 rounded-full" style={{ background: color }} />
       <span className="text-base font-semibold text-text-primary">{label || SCHEDULE_STATION_INFO[station]?.name || 'בלי פס ראשי'}</span>
       {count != null && <span className="text-sm text-text-tertiary tabular-nums">{count}</span>}
@@ -135,7 +135,7 @@ export function ShiftChip({ slot, a, times, draft, big, showStation, dragging, c
       onDrop={e => { e.preventDefault(); e.stopPropagation(); onDrop(); }}
       title={[a.note, a.reason].filter(Boolean).join(' · ') || undefined}
       aria-label={`${nameOf(a.chefId)}: ${info.name}, ${sh.name} ${fmtTime(time)}${a.auto ? ' (הצעה)' : draft ? ' (טיוטה)' : ''}`}
-      className={`${big ? 'min-h-[52px] px-3' : 'min-h-[40px] px-2'} w-full rounded-md flex flex-col justify-center items-start text-right transition-opacity duration-150 min-w-0`}
+      className={`${big ? 'min-h-[52px] px-3 flex-col items-start justify-center' : 'min-h-[36px] px-2 items-center justify-start gap-1.5'} w-full rounded-md flex text-right transition-opacity duration-150 min-w-0`}
       style={{
         backgroundColor: `${color}1F`,
         backgroundImage: draft && !a.auto ? HATCH : undefined,
@@ -144,11 +144,11 @@ export function ShiftChip({ slot, a, times, draft, big, showStation, dragging, c
         boxShadow: ring, opacity: dim ? 0.35 : 1,
       }}
     >
-      <span className="flex items-center gap-1.5 max-w-full">
+      <span className={`flex items-center gap-1.5 ${big ? 'max-w-full' : 'flex-shrink-0'}`}>
         <span className={`${big ? 'text-lg' : 'text-sm'} font-semibold tabular-nums`} style={{ color: a.time && a.time !== start ? AMBER : '#fff' }}>{fmtTime(time)}</span>
         {a.note && <MessageSquare size={big ? 14 : 11} strokeWidth={2} className="flex-shrink-0" style={{ color: AMBER }} />}
       </span>
-      <span className={`${big ? 'text-sm' : 'text-xs'} truncate max-w-full`} style={{ color: 'var(--text-2)' }}>
+      <span className={`${big ? 'text-sm' : 'text-xs flex-1'} truncate max-w-full min-w-0`} style={{ color: 'var(--text-2)' }}>
         {big ? `${sh.short} · ${info.name}` : `${sh.short}${showStation ? ` · ${stationShort(slot.station)}` : ''}${a.auto ? ' · הצעה' : ''}`}
       </span>
     </button>
@@ -176,11 +176,11 @@ export function OpenChip({ slot, missing, times, showStation, dragging, ctx, onT
       onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
       onDrop={e => { e.preventDefault(); onDrop(); }}
       aria-label={`${info.name}, ${sh.name}: ${missing ? 'חסר' : 'פתוחה'}`}
-      className="min-h-[40px] w-full px-2 rounded-md flex flex-col justify-center items-start text-right transition-opacity duration-150"
+      className="min-h-[36px] w-full px-2 rounded-md flex items-center gap-1.5 text-right transition-opacity duration-150 min-w-0"
       style={{ ...look, opacity: dim ? 0.35 : 1 }}
     >
-      <span className="text-sm font-semibold tabular-nums">{fmtTime(slotStart(times, slot.day, slot.shift, slot.station))}</span>
-      <span className="text-xs truncate max-w-full">{sh.short} · {showStation ? stationShort(slot.station) : (missing ? 'חסר' : 'פתוחה')}{showStation && missing ? ' · חסר' : ''}</span>
+      <span className="text-sm font-semibold tabular-nums flex-shrink-0">{fmtTime(slotStart(times, slot.day, slot.shift, slot.station))}</span>
+      <span className="text-xs truncate min-w-0 flex-1">{sh.short}{showStation ? ` · ${stationShort(slot.station)}` : ''}</span>
     </button>
   );
 }
@@ -199,9 +199,9 @@ function CookName({ id, station, assignments, profiles, availability, big, onTap
       draggable={!!onDragStart}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={`${big ? 'min-h-[64px] gap-3' : 'min-h-[48px] gap-2'} w-full flex items-center text-right cursor-pointer min-w-0`}
+      className={`${big ? 'min-h-[64px] gap-3' : 'min-h-[40px] gap-2'} w-full flex items-center text-right cursor-pointer min-w-0`}
     >
-      <Avatar id={id} station={station} size={big ? 40 : 30} />
+      <Avatar id={id} station={station} size={big ? 40 : 28} />
       <span className="min-w-0 flex flex-col">
         <span className={`${big ? 'text-lg' : 'text-sm'} font-semibold flex items-center gap-1.5 max-w-full`} style={{ color: sent ? '#fff' : 'var(--text-2)' }}>
           <span className="truncate">{nameOf(id)}</span>
@@ -215,27 +215,34 @@ function CookName({ id, station, assignments, profiles, availability, big, onTap
   );
 }
 
-// Computer: the whole week. renderDayHead(d) draws the day's arrival times and note.
+// Computer: the whole week, as a 7shifts table: lines between every cell, a row per cook,
+// the shift as a colored block in the day's cell. renderDayHead(d) draws the times and note.
 export function PeopleGrid({ mode = 'stations', days, slots, assignments, profiles, availability, times, isDraft, missing, dragging, ctx, on, renderDayHead }) {
-  const cols = { gridTemplateColumns: '150px repeat(7, minmax(0, 1fr))' };
+  const cols = { gridTemplateColumns: '176px repeat(7, minmax(0, 1fr))' };
   // By cook: one row per cook with all their shifts; open shifts of every station on top
   const groups = mode === 'people'
     ? [{ station: 'all', cooks: boardCooks(assignments, profiles), open: slots.filter(s => !assignments[s.key]) }]
     : boardGroups({ slots, assignments, profiles });
   const todayIso = iso(new Date());
-  const line = { borderBottom: '1px solid rgba(255,255,255,0.05)' };
+  const firstRow = {};
+  groups.forEach(g => g.cooks.forEach(id => { if (!firstRow[id]) firstRow[id] = g.station; }));
+  const LINE = '1px solid var(--border)';
+  const cell = { borderColor: 'var(--border)' };
+  const nameCell = cell;
+  const CELL = 'border-b border-s';
+  const NAME = 'border-b';
   const count = (d, shift) => slots.filter(s => s.day === d && s.shift === shift && s.station !== 'trainee' && assignments[s.key]).length;
   return (
-    <div className="rounded-xl px-4 pb-3 pt-2" style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border)' }}>
-      <div className="grid gap-x-1.5" style={cols}>
-        <div />
+    <div className="rounded-xl overflow-hidden" style={{ background: 'var(--bg-card-solid)', border: LINE }}>
+      <div className="grid" style={cols}>
+        <div className={NAME} style={{ ...nameCell, background: 'var(--bg-inset)' }} />
         {days.map((isoDay, d) => {
           const today = isoDay === todayIso;
           return (
-            <div key={isoDay} className="text-center py-2 space-y-1">
+            <div key={isoDay} className={`${CELL} px-1 py-2 text-center min-w-0`} style={{ ...cell, background: 'var(--bg-inset)' }}>
               <div className="flex items-baseline justify-center gap-1.5">
                 <span className="text-sm text-text-tertiary">{DAY_LETTERS[d]}</span>
-                <span className="text-lg font-semibold tabular-nums" style={{ color: today ? '#5ee3a8' : '#fff' }}>{shortDate(isoDay)}</span>
+                <span className="text-base font-semibold tabular-nums" style={{ color: today ? '#5ee3a8' : '#fff' }}>{shortDate(isoDay)}</span>
               </div>
               {renderDayHead(d)}
             </div>
@@ -244,14 +251,14 @@ export function PeopleGrid({ mode = 'stations', days, slots, assignments, profil
 
         {groups.map(g => (
           <div key={g.station} className="contents">
-            <GroupHeader station={g.station} count={g.cooks.length} span="1 / -1" label={g.station === 'all' ? 'כל הטבחים' : undefined} />
+            <GroupRow station={g.station} count={g.cooks.length} label={g.station === 'all' ? 'כל הטבחים' : undefined} />
             {g.station !== 'other' && g.open.length > 0 && (
               <>
-                <div className="py-1.5 flex items-center gap-2 text-sm text-text-tertiary" style={line}>
-                  <Avatar station={g.station} size={30} open />משמרות פתוחות
+                <div className={`${NAME} px-3 py-1 flex items-center gap-2 text-sm text-text-tertiary`} style={nameCell}>
+                  <Avatar station={g.station} size={26} open />משמרות פתוחות
                 </div>
                 {days.map((isoDay, d) => (
-                  <div key={isoDay} className="py-1.5 flex flex-col gap-1 min-w-0" style={line}>
+                  <div key={isoDay} className={`${CELL} p-1 flex flex-col gap-1 min-w-0`} style={cell}>
                     {g.open.filter(s => s.day === d).sort(byShiftStation).map(s => (
                       <OpenChip key={s.key} slot={s} missing={missing(s)} times={times} showStation={g.station === 'all'} dragging={dragging} ctx={ctx}
                         onTap={() => on.openSlot(s)} onDrop={() => on.drop(s)} />
@@ -262,23 +269,24 @@ export function PeopleGrid({ mode = 'stations', days, slots, assignments, profil
             )}
             {g.cooks.map(id => (
               <div key={id} className="contents">
-                <div style={line}>
+                <div className={`${NAME} px-3`} style={nameCell}>
                   <CookName id={id} station={g.station} assignments={assignments} profiles={profiles} availability={availability}
                     onTap={() => on.cook(id)} onDragStart={e => on.dragStart(e, id)} onDragEnd={on.dragEnd} />
                 </div>
                 {days.map((isoDay, d) => {
                   const mine = cookDay(slots, assignments, id, d).filter(s => g.station === 'all' || s.station === g.station);
-                  const offText = mine.length ? '' : offLabel(id, d, ctx);
+                  // "לא יכול" belongs to the cook, not to a station: once, and only if they work nowhere that day
+                  const offText = firstRow[id] === g.station && !cookDay(slots, assignments, id, d).length ? offLabel(id, d, ctx) : '';
                   return (
-                    <div key={isoDay} className="py-1 flex flex-col gap-1 min-w-0" style={line}>
+                    <div key={isoDay} className={`${CELL} p-1 flex flex-col justify-center gap-1 min-w-0`} style={cell}>
                       {mine.map(s => (
                         <ShiftChip key={s.key} slot={s} a={assignments[s.key]} times={times} draft={isDraft(s.key)} showStation={g.station === 'all'} dragging={dragging} ctx={ctx}
                           onTap={() => on.openSlot(s)} onDragStart={e => on.dragStart(e, id, s.key)} onDragEnd={on.dragEnd} onDrop={() => on.drop(s)} />
                       ))}
                       {!mine.length && (
                         <button type="button" onClick={() => on.cell(id, d, g.station)} aria-label={`שיבוץ ${nameOf(id)} ביום ${DAY_NAMES[d]}`}
-                          className="group min-h-[40px] w-full rounded-md flex items-center justify-center text-text-tertiary transition-colors duration-150 hover:bg-white/5">
-                          {offText && <span className="text-xs text-text-tertiary group-hover:hidden">{offText}</span>}
+                          className="group min-h-[36px] w-full rounded-md flex items-center justify-center text-text-tertiary transition-colors duration-150 hover:bg-white/5">
+                          {offText && <span className="text-xs text-text-dis group-hover:hidden">{offText}</span>}
                           <Plus size={15} strokeWidth={1.75} className="hidden group-hover:block group-focus-visible:block" />
                         </button>
                       )}
@@ -290,13 +298,24 @@ export function PeopleGrid({ mode = 'stations', days, slots, assignments, profil
           </div>
         ))}
 
-        <div className="pt-3 text-sm text-text-tertiary">בוקר / ערב</div>
+        <div className="px-3 py-2 text-sm text-text-tertiary" style={{ background: 'var(--bg-inset)' }}>משובצים בוקר / ערב</div>
         {days.map((isoDay, d) => (
-          <div key={isoDay} className="pt-3 text-center text-sm text-text-secondary tabular-nums">
+          <div key={isoDay} className="border-s py-2 text-center text-sm text-text-secondary tabular-nums" style={{ borderColor: 'var(--border)', background: 'var(--bg-inset)' }}>
             {count(d, 'morning')} / {count(d, 'evening')}
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// A station's title row across the whole table
+export function GroupRow({ station, count, label }) {
+  return (
+    <div className="px-3 py-1.5 flex items-center gap-2" style={{ gridColumn: '1 / -1', borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.025)' }}>
+      <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: colorOf(station) }} />
+      <span className="text-sm font-semibold text-text-primary">{label || SCHEDULE_STATION_INFO[station]?.name || 'בלי פס ראשי'}</span>
+      {count != null && <span className="text-sm text-text-tertiary tabular-nums">{count}</span>}
     </div>
   );
 }

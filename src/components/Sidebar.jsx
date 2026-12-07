@@ -1,4 +1,5 @@
-import { Home, ClipboardList, BookOpen, CalendarDays, CalendarRange, CalendarCheck, CalendarClock, FileText, Fish, ShoppingCart, LogOut, X, Timer, PackageCheck, UtensilsCrossed, NotebookText, Megaphone, AlarmClock } from 'lucide-react';
+import { Home, ClipboardList, BookOpen, CalendarDays, CalendarRange, CalendarClock, FileText, Fish, ShoppingCart, LogOut, X, Timer, PackageCheck, UtensilsCrossed, NotebookText, Megaphone, AlarmClock } from 'lucide-react';
+import { useState } from 'react';
 import { STATIONS } from '../data/stations';
 import { navForProfile } from './BottomNav';
 import { PushMenuRow } from './PushControls';
@@ -19,33 +20,35 @@ const NAV_META = {
   supplier:     { label: 'הזמנות ספקים',     Icon: ShoppingCart },
   checker_hub:  { label: 'קבלת סחורה',       Icon: PackageCheck },
   schedule:     { label: 'בניית סידור',      Icon: CalendarRange },
-  team_schedule:{ label: 'סידור עבודה',      Icon: CalendarClock },
-  shift_submit: { label: 'הגשת משמרות',      Icon: CalendarCheck },
+  my_schedule:  { label: 'הסידור שלי',       Icon: CalendarClock },
 };
 
-export default function Sidebar({ currentView, onNavigate, station, user, onLogout, role, isOpen, onClose, badges = {} }) {
+// collapsed (tablet/computer): a narrow strip of icons, as in 7shifts. Pointing at it opens the
+// full menu over the screen, without pushing the page.
+export default function Sidebar({ currentView, onNavigate, station, user, onLogout, role, isOpen, onClose, badges = {}, collapsed = false }) {
   const st = STATIONS[station] || STATIONS['cold'];
   const { main, more } = navForProfile(role);
   const navItems = [...main, ...more].map(i => ({ id: i.id, ...NAV_META[i.id] }));
+  const [peek, setPeek] = useState(false);
+  const slim = collapsed && !peek;
 
-  return (
+  const aside = (
     <aside
       dir="rtl"
-      className={`
-        w-72 flex flex-col flex-shrink-0
-        fixed top-0 right-0 h-full z-50
-        transition-transform duration-300 ease-in-out
-        md:relative md:translate-x-0
-        ${isOpen ? 'translate-x-0' : 'translate-x-full'}
-      `}
+      onMouseEnter={collapsed ? () => setPeek(true) : undefined}
+      onMouseLeave={collapsed ? () => setPeek(false) : undefined}
+      className={collapsed
+        ? `${slim ? 'w-[72px]' : 'w-72'} flex flex-col absolute top-0 right-0 h-full z-50 overflow-hidden transition-[width] duration-200 ease-out`
+        : `w-72 flex flex-col flex-shrink-0 fixed top-0 right-0 h-full z-50 transition-transform duration-300 ease-in-out md:relative md:translate-x-0 ${isOpen ? 'translate-x-0' : 'translate-x-full'}`}
       style={{
         background: 'var(--bg-surface)',
         borderLeft: '1px solid var(--border)',
+        boxShadow: collapsed && !slim ? '-12px 0 32px rgba(0,0,0,0.5)' : undefined,
       }}
     >
       {/* ── Logo ── */}
       <div
-        className="flex items-center justify-between px-5 py-5"
+        className={`flex items-center justify-between ${slim ? 'px-4' : 'px-5'} py-5`}
         style={{ borderBottom: '1px solid var(--border)' }}
       >
         <div className="flex items-center gap-3">
@@ -55,7 +58,7 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
           >
             <UtensilsCrossed size={20} strokeWidth={1.75} style={{ color: 'rgba(255,255,255,0.75)' }} aria-hidden="true" />
           </div>
-          <div>
+          <div className={slim ? 'hidden' : 'whitespace-nowrap'}>
             <div className="text-h3 text-text-primary font-bold leading-tight">וילה אכדיה</div>
             <div className="text-meta text-text-tertiary">מטבח</div>
           </div>
@@ -72,7 +75,7 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
       </div>
 
       {/* ── User + Station ── */}
-      <div className="px-4 py-4 space-y-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
+      <div className={`px-4 py-4 space-y-2.5 whitespace-nowrap ${slim ? 'hidden' : ''}`} style={{ borderBottom: '1px solid var(--border)' }}>
         <div
           className="flex items-center gap-3 rounded-2xl px-3.5 py-3"
           style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}
@@ -111,9 +114,11 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
           return (
             <button
               key={id}
-              onClick={() => onNavigate(id)}
+              onClick={() => { setPeek(false); onNavigate(id); }}
               aria-current={active ? 'page' : undefined}
-              className="w-full flex items-center gap-3 px-4 min-h-[52px] rounded-xl text-right
+              aria-label={slim ? label : undefined}
+              title={slim ? label : undefined}
+              className="relative w-full flex items-center gap-3 px-4 min-h-[52px] rounded-xl text-right whitespace-nowrap
                          transition-colors duration-150 active:bg-white/10"
               style={{ background: active ? 'rgba(255,255,255,0.07)' : 'transparent' }}
             >
@@ -123,13 +128,13 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
                 style={{ color: active ? st.color : 'rgba(255,255,255,0.62)', flexShrink: 0 }}
               />
               <span
-                className="text-body font-semibold"
+                className={`text-body font-semibold ${slim ? 'hidden' : ''}`}
                 style={{ color: active ? '#fff' : 'rgba(255,255,255,0.65)' }}
               >
                 {label}
               </span>
               {badges[id] && (
-                <span className="w-2 h-2 rounded-full mr-auto" style={{ background: '#F59E0B' }}>
+                <span className={`w-2 h-2 rounded-full ${slim ? 'absolute top-3 left-3' : 'mr-auto'}`} style={{ background: '#F59E0B' }}>
                   <span className="sr-only">יש חדש</span>
                 </span>
               )}
@@ -140,20 +145,22 @@ export default function Sidebar({ currentView, onNavigate, station, user, onLogo
 
       {/* ── Logout ── */}
       <div className="p-3" style={{ borderTop: '1px solid var(--border)' }}>
-        <PushMenuRow className="mb-2" />
+        {!slim && <PushMenuRow className="mb-2" />}
         <button
           onClick={onLogout}
           aria-label="התנתק"
-          className="w-full flex items-center gap-3 px-4 min-h-[52px] rounded-xl text-right
+          className="w-full flex items-center gap-3 px-4 min-h-[52px] rounded-xl text-right whitespace-nowrap
                      transition-colors duration-150"
           style={{ background: 'transparent' }}
           onMouseEnter={e => { e.currentTarget.style.background = 'rgba(248,113,113,0.08)'; }}
           onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
         >
           <LogOut size={18} strokeWidth={1.5} style={{ color: 'rgba(248,113,113,0.7)', flexShrink: 0 }} />
-          <span className="text-body font-semibold" style={{ color: 'rgba(248,113,113,0.7)' }}>התנתק</span>
+          <span className={`text-body font-semibold ${slim ? 'hidden' : ''}`} style={{ color: 'rgba(248,113,113,0.7)' }}>התנתק</span>
         </button>
       </div>
     </aside>
   );
+  // Collapsed: the page keeps only the strip's width; the open menu floats over it
+  return collapsed ? <div className="relative flex-shrink-0 w-[72px] h-full z-50">{aside}</div> : aside;
 }

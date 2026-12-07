@@ -1,7 +1,7 @@
 import { useBackClose } from '../hooks/useBackClose';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlarmClock, Timer, Fish, ShoppingCart, LogOut, NotebookText, Megaphone, CalendarRange, CalendarCheck, CalendarClock } from 'lucide-react';
+import { AlarmClock, Timer, Fish, ShoppingCart, LogOut, NotebookText, Megaphone, CalendarRange, CalendarClock } from 'lucide-react';
 import { STATIONS } from '../data/stations';
 
 /* ── Role → navigation profile mapping ── */
@@ -18,9 +18,8 @@ export function navForProfile(role) {
       ],
       more: [
         { id: 'timers',        label: 'טיימר',               Icon: AlarmClock },
-        { id: 'team_schedule', label: 'סידור עבודה',         Icon: CalendarClock },
+        { id: 'my_schedule',   label: 'הסידור שלי',          Icon: CalendarClock },
         { id: 'schedule',      label: 'בניית סידור',         Icon: CalendarRange },
-        { id: 'shift_submit',  label: 'הגשת משמרות',         Icon: CalendarCheck },
         { id: 'shift_log',     label: 'יומן משמרת',          Icon: NotebookText },
         { id: 'announcements', label: 'הודעות לצוות',        Icon: Megaphone },
         { id: 'weekly',       label: 'משימות שבועיות',      Icon: CalIcon },
@@ -53,8 +52,7 @@ export function navForProfile(role) {
     ],
     more: [
       { id: 'timers',        label: 'טיימר',                Icon: AlarmClock },
-      { id: 'team_schedule', label: 'סידור עבודה',          Icon: CalendarClock },
-      { id: 'shift_submit',  label: 'הגשת משמרות',          Icon: CalendarCheck },
+      { id: 'my_schedule',   label: 'הסידור שלי',           Icon: CalendarClock },
       { id: 'shift_log',     label: 'יומן משמרת',           Icon: NotebookText },
       { id: 'announcements', label: 'הודעות לצוות',         Icon: Megaphone },
       { id: 'prep_tracker', label: 'תפוגה ובזבוז',          Icon: Timer },

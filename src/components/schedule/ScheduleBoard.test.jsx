@@ -209,6 +209,7 @@ test('missing slots are marked after auto-assign; trainee is never missing', () 
   render(<ScheduleBoard week={WEEK} template={t} profiles={profiles} availability={availability} availabilityLoaded />);
   fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
   expect(screen.getByRole('button', { name: 'פס אוויר, משמרת בוקר: חסר' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /אזהרות/ }));
   expect(screen.getByText(/^חסרות/, { selector: 'p' }).textContent).toBe('חסרות 1: אוויר א׳ בוקר.');
   expect(screen.getByRole('button', { name: 'התלמדות פס קר, משמרת בוקר: פתוחה' })).toBeInTheDocument();
 });
