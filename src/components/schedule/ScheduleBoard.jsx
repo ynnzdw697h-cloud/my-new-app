@@ -14,6 +14,8 @@ import NotesReview from './NotesReview';
 import { SubmissionDetail } from './Submissions';
 import { StationDot, Tabs } from './parts';
 import { PeopleGrid, PeopleDay } from './PeopleGrid';
+import { publishChanges, workingCooks } from '../../utils/publishDiff';
+import { notifySchedule } from '../../utils/push';
 
 const TOAST_MS = 5000;
 const WIDE_QUERY = '(min-width: 1024px)';
@@ -68,6 +70,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const [cellPick, setCellPick] = useState(null); // { id, day }: placing a cook from their empty day cell
   const [phoneDay, setPhoneDay] = useState(() => Math.max(0, weekDays(week).indexOf(iso(new Date()))));
   const [showChecks, setShowChecks] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false); // the publish window: what changed, who gets a notification
   const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times }), [profiles, availability, assignments, rules, times]);
   const autoCount = slots.filter(s => assignments[s.key]?.auto).length;
 
@@ -240,11 +243,22 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const same = (x, y) => JSON.stringify(x || {}) === JSON.stringify(y || {});
   const changedSincePublish = !!published
     && (!same(published.slots, toPublish) || !same(published.details, detailsToPublish) || !same(published.times, times) || !same(published.dayNotes, dayNotes));
-  function publish() {
+  const nextPublished = { slots: toPublish, details: detailsToPublish, times, dayNotes };
+  // Who has something new: on a first publish everyone on the board, after that only real changes
+  const changes = published ? publishChanges(published, nextPublished) : {};
+  const changedFor = published ? Object.keys(changes) : workingCooks(toPublish);
+  // notifyIds: the cooks who get a phone notification (none = publish quietly)
+  function publish(notifyIds) {
     const before = published;
-    setPublished({ week, slots: toPublish, details: detailsToPublish, times, dayNotes, publishedAt: new Date().toISOString() });
+    const version = Date.now();
+    setPublished({ week, ...nextPublished, publishedAt: new Date(version).toISOString(), version, changedFor });
+    setPublishOpen(false);
+    if (notifyIds.length) notifySchedule(week, version, notifyIds, !!before);
     const n = Object.keys(toPublish).length;
-    showToast(`${before ? 'הסידור עודכן' : 'הסידור פורסם'}: ${n} משמרות${emptyCount ? `, ${emptyCount} ריקות` : ''}`, () => setPublished(before));
+    const text = `${before ? 'הסידור עודכן' : 'הסידור פורסם'}: ${n} משמרות${emptyCount ? `, ${emptyCount} ריקות` : ''}`;
+    // A notification cannot be taken back, so undo is offered only for a quiet publish
+    if (notifyIds.length) showToast(`${text} · התראה ל-${notifyIds.length} טבחים`);
+    else showToast(text, () => setPublished(before));
   }
 
   if (!draftState.loaded || !availabilityLoaded || !publishedState.loaded) return <SkeletonList />;
@@ -351,7 +365,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
       <div className="flex-1" />
       {wide && actions}
       {autoCount > 0 && <span className="text-base text-text-secondary">קודם לאשר או למחוק <span className="tabular-nums">{autoCount}</span> הצעות</span>}
-      <Button icon={Send} onClick={publish} disabled={publishDisabled}>{published ? 'פרסום השינויים' : 'פרסום הסידור'}</Button>
+      <Button icon={Send} onClick={() => setPublishOpen(true)} disabled={publishDisabled}>{published ? 'פרסום השינויים' : 'פרסום הסידור'}</Button>
       {publishedState.error && <p className="w-full text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
     </div>
   );
@@ -421,6 +435,13 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
           <DayNoteEditor key={noteDay} value={dayNotes[noteDay] || ''} onSave={v => { saveDayNote(noteDay, v); setNoteDay(null); }} />
         )}
       </Sheet>
+      <Sheet open={publishOpen} onClose={() => setPublishOpen(false)} title={published ? 'פרסום השינויים' : 'פרסום הסידור'}>
+        {publishOpen && (
+          <PublishWindow first={!published} changes={changes} working={workingCooks(toPublish)}
+            shiftCount={Object.keys(toPublish).length} emptyCount={emptyCount} onPublish={publish} />
+        )}
+      </Sheet>
+
       <Sheet open={!!cookId} onClose={() => setCookId(null)} title={cookId ? `${nameOf(cookId)} · ${weekLabel(week)}` : ''}>
         {cookId && (
           <div className="space-y-4">
@@ -667,6 +688,66 @@ function CellPicker({ cookId, day, station, slots, ctx, times, onPick }) {
         );
       })}
       <p className="text-sm text-text-tertiary pt-1">אפשר לבחור גם משבצת שמסומנת באדום. אחרי השיבוץ יופיע כפתור ביטול.</p>
+    </div>
+  );
+}
+
+// Before publishing: what changed for whom, and who gets a notification on their phone (as in 7shifts:
+// only the cooks with a change by default, or everyone working this week, or nobody).
+function PublishWindow({ first, changes, working, shiftCount, emptyCount, onPublish }) {
+  const order = id => SCHEDULE_CHEFS.findIndex(c => c.id === id);
+  const changed = Object.keys(changes).sort((a, b) => order(a) - order(b));
+  const options = [
+    ...(first ? [] : [{ id: 'changed', label: 'רק מי שהשתנה לו משהו', ids: changed }]),
+    { id: 'all', label: 'כל מי שעובד השבוע', ids: working },
+    { id: 'none', label: 'בלי התראה', ids: [] },
+  ];
+  const [choice, setChoice] = useState(first || !changed.length ? (first ? 'all' : 'none') : 'changed');
+  const picked = options.find(o => o.id === choice);
+  const card = { background: 'var(--bg-inset)', border: '1px solid var(--border)' };
+  return (
+    <div className="space-y-5">
+      {first ? (
+        <p className="text-base text-text-secondary">
+          <span className="tabular-nums">{shiftCount}</span> משמרות ל-<span className="tabular-nums">{working.length}</span> טבחים
+          {emptyCount > 0 && <>, <span className="tabular-nums">{emptyCount}</span> משבצות ריקות</>}. כל טבח יראה את המשמרות שלו ב"הסידור שלי".
+        </p>
+      ) : changed.length ? (
+        <div className="space-y-2">
+          <p className="text-base text-text-secondary">מה השתנה ל-<span className="tabular-nums">{changed.length}</span> טבחים</p>
+          <ul className="rounded-xl overflow-hidden" style={card}>
+            {changed.map((id, i) => (
+              <li key={id} className="px-4 py-3" style={{ borderTop: i ? '1px solid var(--border)' : undefined }}>
+                <p className="text-base font-semibold text-text-primary">{nameOf(id)}</p>
+                {changes[id].map((line, j) => <p key={j} className="text-sm text-text-secondary">{line}</p>)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-base text-text-secondary">השתנו רק שעות או הערות שאף טבח לא משובץ בהן.</p>
+      )}
+
+      <div className="space-y-2">
+        <p id="publish-notify" className="text-base font-medium text-text-primary">התראה לטלפון</p>
+        <div role="radiogroup" aria-labelledby="publish-notify" className="rounded-xl overflow-hidden" style={card}>
+          {options.map((o, i) => (
+            <button key={o.id} type="button" role="radio" aria-checked={choice === o.id} onClick={() => setChoice(o.id)}
+              className="w-full min-h-[56px] px-4 flex items-center gap-3 text-right transition-colors duration-150 hover:bg-white/5"
+              style={{ borderTop: i ? '1px solid var(--border)' : undefined }}>
+              <span aria-hidden="true" className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center"
+                style={{ border: `2px solid ${choice === o.id ? '#5ee3a8' : 'var(--text-3, rgba(255,255,255,0.45))'}` }}>
+                {choice === o.id && <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#5ee3a8' }} />}
+              </span>
+              <span className="flex-1 text-base text-text-primary">{o.label}</span>
+              {o.id !== 'none' && <span className="text-base text-text-tertiary tabular-nums">{o.ids.length}</span>}
+            </button>
+          ))}
+        </div>
+        <p className="text-sm text-text-tertiary">טבח שלא הפעיל התראות יראה את השינוי כשייכנס לאפליקציה.</p>
+      </div>
+
+      <Button icon={Send} fullWidth onClick={() => onPublish(picked.ids)}>פרסום</Button>
     </div>
   );
 }

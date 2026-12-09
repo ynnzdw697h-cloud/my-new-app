@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarX, MessageSquare } from 'lucide-react';
 import { EmptyState, Sheet, SkeletonList } from '../ui';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
@@ -19,6 +19,8 @@ const nameOf = id => SCHEDULE_CHEFS.find(c => c.id === id)?.displayName || id;
 const shiftName = id => SCHEDULE_SHIFTS.find(s => s.id === id);
 // Which tab "הסידור שלי" opens on (set by the home card before navigating)
 export const MY_SCHEDULE_TAB = 'mySchedule.tab';
+// When this cook last opened "הסידור שלי": a publish after that with a change for them shows "עודכן" at home
+export const MY_SCHEDULE_SEEN = 'mySchedule.seenAt';
 // "כל הצוות": one day at a time or the whole week as a table (remembered on this device)
 const TEAM_VIEW = 'mySchedule.teamView';
 
@@ -117,6 +119,7 @@ export function CrewList({ crew, me }) {
 // הסידור שלי: my shifts, the whole team, and the weekly submission, in one place.
 export default function MySchedule({ user }) {
   const chefId = useChefId(user);
+  useEffect(() => { localStorage.setItem(MY_SCHEDULE_SEEN, String(Date.now())); }, []);
   const [tab, setTab] = useState(() => {
     const t = sessionStorage.getItem(MY_SCHEDULE_TAB);
     sessionStorage.removeItem(MY_SCHEDULE_TAB);

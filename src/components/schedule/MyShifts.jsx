@@ -7,7 +7,7 @@ import {
   SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATION_INFO, PUBLIC_DOCS,
   weekStartOf, nextWeekStart, weekLabel, shortDate, submissionWeek, iso, defaultSlotStart, fmtTime,
 } from '../../data/schedule';
-import { weekShifts, crewOf, dayWord, MyShiftRow, CrewList, MY_SCHEDULE_TAB } from './MySchedule';
+import { weekShifts, crewOf, dayWord, MyShiftRow, CrewList, MY_SCHEDULE_TAB, MY_SCHEDULE_SEEN } from './MySchedule';
 
 const nameOf = id => SCHEDULE_CHEFS.find(c => c.id === id)?.displayName || id;
 const AMBER = '#F59E0B';
@@ -51,6 +51,9 @@ function MyShiftsCard({ chefId, onNavigate }) {
   const go = tab => { sessionStorage.setItem(MY_SCHEDULE_TAB, tab); onNavigate('my_schedule'); };
   const pubOf = week => (week === thisWeek ? pubThis : pubNext);
   const card = { background: 'var(--bg-card-solid)', border: '1px solid var(--border)' };
+  // Published with a change for me since I last opened "הסידור שלי"
+  const seenAt = Number(localStorage.getItem(MY_SCHEDULE_SEEN) || 0);
+  const updated = [pubThis, pubNext].some(p => p?.changedFor?.includes(chefId) && Number(p.version) > seenAt);
 
   return (
     <section className="space-y-2">
@@ -74,6 +77,7 @@ function MyShiftsCard({ chefId, onNavigate }) {
               <span className="flex-1 text-lg text-text-secondary">
                 {rest.length > MORE_ROWS ? <>עוד <span className="tabular-nums">{rest.length - MORE_ROWS}</span> משמרות · הסידור שלי</> : 'הסידור שלי'}
               </span>
+              {updated && <span className="px-2.5 py-0.5 rounded-full text-sm font-semibold flex-shrink-0" style={{ color: AMBER, background: 'rgba(245,158,11,0.14)' }}>עודכן</span>}
               <ChevronLeft size={18} strokeWidth={1.5} className="text-text-tertiary flex-shrink-0" />
             </button>
           )}

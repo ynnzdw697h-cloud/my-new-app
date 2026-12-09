@@ -102,7 +102,7 @@ export function lastStationKey(user) { return `villa_akadia_last_station:${user}
 
 // Inner component — rendered only after login, always inside TenantProvider
 // Screens a tapped notification may open
-const NOTIFICATION_VIEWS = ['announcements', 'timers'];
+const NOTIFICATION_VIEWS = ['announcements', 'timers', 'my_schedule'];
 const viewFromUrl = () => {
   const view = new URLSearchParams(window.location.search).get('view');
   return NOTIFICATION_VIEWS.includes(view) ? view : null;

@@ -25,16 +25,16 @@ jest.mock('../../api/_team', () => {
     TENANT_ID: 't',
     STATIC_CHEFS: [{ id: 'a' }, { id: 'b' }],
     loadDocs: async () => [],
-    requireAuth: async req => (req.headers.chef ? { chefId: req.headers.chef, displayName: req.headers.chef } : null),
+    requireAuth: async req => (req.headers.chef ? { chefId: req.headers.chef, displayName: req.headers.chef, admin: req.headers.admin === '1' } : null),
   };
 });
 
 const handler = require('../../api/push');
 
-async function call(chef, body) {
+async function call(chef, body, extra = {}) {
   const out = {};
   const res = { status: c => { out.status = c; return res; }, json: b => { out.body = b; return res; } };
-  await handler({ method: 'POST', headers: { chef, host: 'app.example' }, body }, res);
+  await handler({ method: 'POST', headers: { chef, host: 'app.example', ...extra }, body }, res);
   return out;
 }
 const device = name => ({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: 'p', auth: 'a' } });
@@ -81,4 +81,19 @@ test('tapping opens the announcements screen at the address the device registere
   expect(sent.web_push).toBe(8030);
   expect(sent.notification.navigate).toBe('https://app.example/?view=announcements');
   expect(sent.notification.title).toBe('הודעה מa');
+});
+
+test('schedule: manager only, to the chosen cooks only, once per version', async () => {
+  await call('a', { action: 'subscribe', subscription: device('a') });
+  await call('b', { action: 'subscribe', subscription: device('b') });
+  const body = { action: 'schedule', week: '2026-12-06', version: 1765000000000, chefIds: ['b'], update: true };
+  expect((await call('a', body)).status).toBe(403); // a cook cannot send it
+  const out = await call('a', body, { admin: '1' });
+  expect(out.body).toEqual({ sent: 1 });
+  expect(mockSend).toHaveBeenCalledTimes(1);
+  const [sub, payload] = mockSend.mock.calls[0];
+  expect(sub.endpoint).toBe(device('b').endpoint);
+  expect(JSON.parse(payload).notification).toMatchObject({ title: 'הסידור עודכן', body: 'יש שינוי במשמרות שלך בשבוע של 6.12', navigate: 'https://app.example/?view=my_schedule' });
+  expect((await call('a', body, { admin: '1' })).body.duplicate).toBe(true);
+  expect((await call('a', { ...body, chefIds: [] }, { admin: '1' })).status).toBe(400);
 });

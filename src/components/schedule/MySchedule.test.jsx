@@ -85,3 +85,15 @@ test('home: the submit reminder opens "הסידור שלי" on the submission ta
   expect(onNavigate).toHaveBeenCalledWith('my_schedule');
   expect(sessionStorage.getItem('mySchedule.tab')).toBe('submit');
 });
+
+test('home: "עודכן" when a publish changed my shifts after I last opened "הסידור שלי"', () => {
+  localStorage.setItem('mySchedule.seenAt', '100');
+  mockStore[`schedule_published_${WEEK}`] = { slots: { '0-morning-hot-0': 'ofek' }, version: 200, changedFor: ['ofek'] };
+  mockStore[`shift_avail_2026-12-13_ofek`] = { submittedAt: 'x' };
+  const { unmount } = render(<MyShifts user="אופק" onNavigate={() => {}} />);
+  expect(screen.getByText('עודכן')).toBeInTheDocument();
+  unmount();
+  localStorage.setItem('mySchedule.seenAt', '300');
+  render(<MyShifts user="אופק" onNavigate={() => {}} />);
+  expect(screen.queryByText('עודכן')).toBeNull();
+});
