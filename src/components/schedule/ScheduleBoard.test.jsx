@@ -354,3 +354,23 @@ test('publish window: first time tells everyone working; an update lists what ch
   expect(mockNotify).not.toHaveBeenCalled();
   expect(mockStore[`schedule_published_${WEEK}`].changedFor).toEqual(['ofek']);
 });
+
+test('copy last week: only on an empty board, as suggestions, without a cook who cannot work', () => {
+  mockStore['schedule_published_2026-11-29'] = { slots: { '0-morning-hot-0': 'ofek', '0-morning-cold-0': 'yamski' } };
+  renderBoard();
+  fireEvent.click(screen.getByRole('button', { name: 'העתקה מהשבוע הקודם' }));
+  // דורון did not submit, so he is not "cannot": copied; אופק prefers: copied
+  expect(draft()['0-morning-hot-0']).toEqual({ chefId: 'ofek', auto: true, reason: 'כמו בשבוע הקודם' });
+  expect(draft()['0-morning-cold-0']).toMatchObject({ chefId: 'yamski', auto: true });
+  expect(screen.queryByRole('button', { name: 'העתקה מהשבוע הקודם' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'אישור 2 הצעות' })).toBeInTheDocument();
+});
+
+test('copy last week skips a cook who said they cannot', () => {
+  mockStore['schedule_published_2026-11-29'] = { slots: { '0-morning-hot-0': 'ofek' } };
+  render(<ScheduleBoard week={WEEK} template={template} profiles={profiles}
+    availability={{ ...availability, ofek: { shifts: { '0-morning': 0 }, submittedAt: 'x' } }} availabilityLoaded />);
+  fireEvent.click(screen.getByRole('button', { name: 'העתקה מהשבוע הקודם' }));
+  expect(draft()['0-morning-hot-0']).toBeUndefined();
+  expect(screen.getByText('הועתקו 0 משמרות מהשבוע הקודם, 1 דולגו כי הטבח לא יכול')).toBeInTheDocument();
+});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare, Plus } from 'lucide-react';
+import { Wand2, CheckCheck, X, AlertTriangle, Send, Eraser, Clock, MessageSquare, Plus, Copy } from 'lucide-react';
 import { Button, Sheet, SkeletonList } from '../ui';
 import { UndoToast } from '../PrepCelebrations';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
@@ -16,6 +16,7 @@ import { StationDot, Tabs } from './parts';
 import { PeopleGrid, PeopleDay } from './PeopleGrid';
 import { publishChanges, workingCooks } from '../../utils/publishDiff';
 import { notifySchedule } from '../../utils/push';
+import { addDays } from '../../data/shifts';
 
 const TOAST_MS = 5000;
 const WIDE_QUERY = '(min-width: 1024px)';
@@ -43,6 +44,8 @@ const missingName = slot => `${SCHEDULE_STATION_INFO[slot.station].name.replace(
 export default function ScheduleBoard({ week, template, profiles, availability, availabilityLoaded }) {
   const [draft, setDraft, draftState] = useFirestoreDoc(ADMIN_DOCS.draft(week), { assignments: {} }, 'admin');
   const [published, setPublished, publishedState] = useFirestoreDoc(PUBLIC_DOCS.published(week), null);
+  // Last week as it was published, to start this one from it
+  const [lastWeek] = useFirestoreDoc(PUBLIC_DOCS.published(addDays(week, -7)), null);
   const [openKey, setOpenKey] = useState(null); // slot whose cook list is open
   const [timeKey, setTimeKey] = useState(null); // shift ("0-morning") whose arrival time is being changed
   const [dragging, setDragging] = useState(null); // chefId being dragged (lights up slots)
@@ -221,6 +224,21 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     const next = Object.fromEntries(Object.entries(assignments).map(([k, a]) => { if (!a?.auto) return [k, a]; const { auto, reason, ...rest } = a; return [k, rest]; }));
     change(next, `${autoCount} הצעות אושרו`);
   }
+  // Start from last week: the same cook in the same slot, as suggestions to approve.
+  // A cook who submitted "cannot" for that shift this week, or is no longer in the schedule, is left out
+  // (one who has not submitted yet is copied: the manager sees it).
+  function copyLastWeek() {
+    const next = {};
+    let skipped = 0;
+    slots.forEach(slot => {
+      const id = lastWeek?.slots?.[slot.key];
+      if (!id) return;
+      if (profiles[id]?.inSchedule === false || (availability[id] && availabilityOf(id, slot, ctx) === AVAIL.NO)) { skipped += 1; return; }
+      next[slot.key] = { chefId: id, auto: true, reason: 'כמו בשבוע הקודם' };
+    });
+    const n = Object.keys(next).length;
+    change(next, `הועתקו ${n} משמרות מהשבוע הקודם${skipped ? `, ${skipped} דולגו כי הטבח לא יכול` : ''}`);
+  }
   function clearAll() {
     const n = Object.keys(assignments).length;
     change({}, `הלוח נוקה (${n} משבצות)`, { autoRan: false });
@@ -291,6 +309,9 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const actions = (
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="secondary" size="sm" icon={Wand2} onClick={runAuto}>שיבוץ אוטומטי</Button>
+      {!Object.keys(assignments).length && Object.keys(lastWeek?.slots || {}).length > 0 && (
+        <Button variant="ghost" size="sm" icon={Copy} onClick={copyLastWeek}>העתקה מהשבוע הקודם</Button>
+      )}
       {autoCount > 0 && <Button variant="secondary" size="sm" icon={CheckCheck} onClick={approveAll}>אישור {autoCount} הצעות</Button>}
       {autoCount > 0 && <Button variant="ghost" size="sm" icon={X} onClick={clearAuto}>מחיקת הצעות</Button>}
       {stored && notes.length > 0 && <Button variant="ghost" size="sm" icon={MessageSquare} onClick={() => setReview({ mode: 'edit', ...stored })}>כללים מההערות</Button>}
