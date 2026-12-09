@@ -1,4 +1,4 @@
-import { MessageSquare, Plus } from 'lucide-react';
+import { MessageSquare, Plus, X } from 'lucide-react';
 import {
   SCHEDULE_CHEFS, SCHEDULE_SHIFTS, SCHEDULE_STATIONS, SCHEDULE_STATION_INFO, DAY_NAMES, DAY_LETTERS, AVAIL,
   shortDate, iso, slotStart, fmtTime,
@@ -45,10 +45,10 @@ const boardCooks = (assignments, profiles) => {
   return SCHEDULE_CHEFS.filter(c => placed.has(c.id) || (profiles[c.id] && profiles[c.id].inSchedule !== false)).map(c => c.id);
 };
 
-// Week groups, by station: a cook gets a row under every station they work this week, and that row
-// shows only that station's shifts (a cook on hot and cold appears in both). A cook with no shifts yet
-// sits under the station they are rated highest on. Every placed slot is in exactly one row.
-export function boardGroups({ slots, assignments, profiles }) {
+// Week groups, by station: a cook gets a row under every station they have a level on (from their
+// profile) and every station they work this week; that row shows only that station's shifts.
+// `hidden` = { station: [ids] } the manager took off for this week. Every placed slot is in exactly one row.
+export function boardGroups({ slots, assignments, profiles, hidden = {} }) {
   const order = [...STATION_ORDER, 'other'];
   const worksOn = {};
   slots.forEach(s => {
@@ -56,9 +56,13 @@ export function boardGroups({ slots, assignments, profiles }) {
     if (id) (worksOn[id] = worksOn[id] || new Set()).add(s.station);
   });
   const cooks = boardCooks(assignments, profiles);
+  // Every station the cook has a level on, unless the manager took them off it for this week
+  const canWork = (id, st) => Number(profiles[id]?.ratings?.[st] || 0) > 0 && !(hidden[st] || []).includes(id);
   return order.map(st => ({
     station: st,
-    cooks: cooks.filter(id => (worksOn[id] ? worksOn[id].has(st) : (mainStation(profiles[id]) || 'other') === st)),
+    cooks: cooks.filter(id => worksOn[id]?.has(st) || (st === 'other'
+      ? !worksOn[id] && !STATION_ORDER.some(s2 => canWork(id, s2))
+      : canWork(id, st))),
     open: st === 'other' ? [] : slots.filter(s => s.station === st && !assignments[s.key]),
   })).filter(g => g.cooks.length || g.open.length);
 }
@@ -217,12 +221,12 @@ function CookName({ id, station, assignments, profiles, availability, big, onTap
 
 // Computer: the whole week, as a 7shifts table: lines between every cell, a row per cook,
 // the shift as a colored block in the day's cell. renderDayHead(d) draws the times and note.
-export function PeopleGrid({ mode = 'stations', days, slots, assignments, profiles, availability, times, isDraft, missing, dragging, ctx, on, renderDayHead }) {
+export function PeopleGrid({ mode = 'stations', days, slots, assignments, profiles, availability, times, isDraft, missing, dragging, ctx, on, renderDayHead, hidden }) {
   const cols = { gridTemplateColumns: '176px repeat(7, minmax(0, 1fr))' };
   // By cook: one row per cook with all their shifts; open shifts of every station on top
   const groups = mode === 'people'
     ? [{ station: 'all', cooks: boardCooks(assignments, profiles), open: slots.filter(s => !assignments[s.key]) }]
-    : boardGroups({ slots, assignments, profiles });
+    : boardGroups({ slots, assignments, profiles, hidden });
   const todayIso = iso(new Date());
   const firstRow = {};
   groups.forEach(g => g.cooks.forEach(id => { if (!firstRow[id]) firstRow[id] = g.station; }));
@@ -269,9 +273,19 @@ export function PeopleGrid({ mode = 'stations', days, slots, assignments, profil
             )}
             {g.cooks.map(id => (
               <div key={id} className="contents">
-                <div className={`${NAME} px-3`} style={nameCell}>
-                  <CookName id={id} station={g.station} assignments={assignments} profiles={profiles} availability={availability}
-                    onTap={() => on.cook(id)} onDragStart={e => on.dragStart(e, id)} onDragEnd={on.dragEnd} />
+                <div className={`${NAME} group ps-3 pe-1 flex items-center gap-1 min-w-0`} style={nameCell}>
+                  <div className="flex-1 min-w-0">
+                    <CookName id={id} station={g.station} assignments={assignments} profiles={profiles} availability={availability}
+                      onTap={() => on.cook(id)} onDragStart={e => on.dragStart(e, id)} onDragEnd={on.dragEnd} />
+                  </div>
+                  {/* A row with no shifts can be taken off this station for this week */}
+                  {on.hide && g.station !== 'all' && g.station !== 'other' && !slots.some(s => s.station === g.station && assignments[s.key]?.chefId === id) && (
+                    <button type="button" onClick={() => on.hide(id, g.station)} title="הסרה מהפס לשבוע הזה"
+                      aria-label={`הסרת ${nameOf(id)} מ${SCHEDULE_STATION_INFO[g.station].name} לשבוע הזה`}
+                      className="flex-shrink-0 w-9 h-9 rounded-md flex items-center justify-center text-text-tertiary opacity-40 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/5 hover:text-text-primary">
+                      <X size={15} strokeWidth={1.75} />
+                    </button>
+                  )}
                 </div>
                 {days.map((isoDay, d) => {
                   const mine = cookDay(slots, assignments, id, d).filter(s => g.station === 'all' || s.station === g.station);

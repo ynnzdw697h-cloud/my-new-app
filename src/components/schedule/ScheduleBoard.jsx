@@ -99,6 +99,14 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     setDraft(prev => ({ ...(prev || {}), dayNotes: next, updatedAt: new Date().toISOString() }));
     showToast(text ? `ההערה ליום ${DAY_NAMES[d]} נשמרה` : `ההערה ליום ${DAY_NAMES[d]} הוסרה`);
   }
+  // Cooks taken off a station's rows for this week only ({ station: [ids] }); next week starts from the profiles
+  const hidden = useMemo(() => draft?.hidden || {}, [draft]);
+  function hideRow(id, station) {
+    const before = hidden;
+    const write = h => setDraft(prev => ({ ...(prev || {}), hidden: h, updatedAt: new Date().toISOString() }));
+    write({ ...hidden, [station]: [...(hidden[station] || []), id] });
+    showToast(`${nameOf(id)} הוסר מ${SCHEDULE_STATION_INFO[station].name} לשבוע הזה`, () => write(before));
+  }
   // A cook's own arrival time and note in one slot
   function saveDetails(slot, { time, note }) {
     const a = assignments[slot.key];
@@ -261,6 +269,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     openSlot: s => setOpenKey(s.key),
     cook: id => setCookId(id),
     cell: (id, day, station) => setCellPick({ id, day, station }),
+    hide: hideRow,
     dragStart, dragEnd, drop,
   };
 
@@ -346,7 +355,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
       {publishedState.error && <p className="w-full text-base text-sem-danger">הפרסום נכשל. בדוק חיבור לאינטרנט ונסה שוב.</p>}
     </div>
   );
-  const gridProps = { days, slots, assignments, profiles, availability, times, isDraft, missing: isMissing, ctx, on: grid };
+  const gridProps = { days, slots, assignments, profiles, availability, times, isDraft, missing: isMissing, ctx, on: grid, hidden };
   const peopleView = (
     <>
       {topBar}

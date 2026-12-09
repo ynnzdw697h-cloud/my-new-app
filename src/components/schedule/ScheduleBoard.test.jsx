@@ -43,7 +43,9 @@ function renderBoard() {
 }
 const draft = () => mockStore[`draft_${WEEK}`]?.assignments || {};
 
-beforeEach(() => { mockStore = {}; });
+// The phone opens on today: pin the date to the board's Sunday
+beforeEach(() => { mockStore = {}; jest.useFakeTimers(); jest.setSystemTime(new Date('2026-12-06T10:00:00')); });
+afterEach(() => jest.useRealTimers());
 
 jest.mock('../ui/Sheet', () => ({
   Sheet: ({ open, title, children }) => (open ? <div role="dialog" aria-label={title}>{children}</div> : null),
@@ -303,4 +305,18 @@ test('people board: a published shift is no longer hatched; a change shows in th
   fireEvent.click(screen.getByRole('button', { name: 'פס קר, משמרת בוקר: פתוחה' }));
   fireEvent.click(screen.getByRole('button', { name: 'קסם ברכה: יכול' }));
   expect(screen.getByText('1 שינויים שלא פורסמו')).toBeInTheDocument();
+});
+
+test('board: a cook has a row under every station they have a level on, and can be taken off one for this week', () => {
+  const restore = wideScreen();
+  renderBoard();
+  // קסם: cold 7, hot 5 → in both stations without being placed anywhere
+  expect(screen.getAllByRole('button', { name: /^שיבוץ קסם ברכה ביום ראשון$/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'הסרת קסם ברכה מפס חם לשבוע הזה' }));
+  expect(screen.getAllByRole('button', { name: /^שיבוץ קסם ברכה ביום ראשון$/ })).toHaveLength(1);
+  expect(mockStore[`draft_${WEEK}`].hidden).toEqual({ hot: ['keshem'] });
+  expect(screen.getByText('קסם ברכה הוסר מפס חם לשבוע הזה')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /ביטול/ }));
+  expect(screen.getAllByRole('button', { name: /^שיבוץ קסם ברכה ביום ראשון$/ })).toHaveLength(2);
+  restore();
 });
