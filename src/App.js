@@ -473,6 +473,17 @@ function App() {
     setAuthReady(true);
   }, []);
 
+  // The data is only open to a signed-in Firebase user. A saved session without one
+  // (lost sign-in, failed token) goes back to the PIN screen instead of showing empty lists.
+  useEffect(() => {
+    if (!session) return undefined;
+    return onAuthStateChanged(auth, user => {
+      if (user) return;
+      localStorage.removeItem(SESSION_KEY);
+      setSession(null);
+    });
+  }, [session]);
+
   function saveSession(newSession) {
     setSession(newSession);
     localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
