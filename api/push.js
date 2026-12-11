@@ -6,6 +6,7 @@
  *   unsubscribe {endpoint}               forget this device
  *   notify      {id, text}               tell everybody else about a new team announcement (once per id)
  *   schedule    {week, version, chefIds, update}  manager only: the week was published, tell these cooks (once per version)
+ *   timeOff     {chefId, id, from, to, approved, message}  manager only: tell the cook about the decision (once per decision)
  *   timerStart  {id,name,seconds,endpoint}  ring this device when a kitchen timer ends (see _timerpush.js)
  *   timerStop   {id}                     the timer was cancelled or stopped
  *
@@ -14,7 +15,7 @@
  * Required env vars: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY (without them the app hides notifications)
  */
 const { admin, TENANT_ID, STATIC_CHEFS, loadDocs, requireAuth } = require('./_team');
-const { cleanSubscription, validEndpoint, subId, isActiveChef, recipients, announcementPayload, schedulePayload } = require('./_pushlib');
+const { cleanSubscription, validEndpoint, subId, isActiveChef, recipients, announcementPayload, schedulePayload, timeOffPayload } = require('./_pushlib');
 const { subsCol, setupPush, send } = require('./_pushsend');
 const { startTimerPush, stopTimerPush } = require('./_timerpush');
 
@@ -95,6 +96,26 @@ module.exports = async function handler(req, res) {
       const targets = recipients(all, chefId, docs, STATIC_CHEFS).filter(s => wanted.has(s.chefId));
       const payload = schedulePayload(week, !!body.update);
       console.log('[Push] schedule', { week, cooks: ids.length, targets: targets.length });
+      const results = await Promise.all(targets.map(s => send(s, payload)));
+      return res.status(200).json({ sent: results.filter(Boolean).length });
+    }
+
+    if (action === 'timeOff') {
+      if (user.admin !== true) return fail(res, 403, 'FORBIDDEN');
+      const cook = String(body.chefId || '');
+      const id = String(body.id || '');
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      if (!cook || !/^\d{1,20}$/.test(id) || !day.test(String(body.from)) || !day.test(String(body.to))) return fail(res, 400, 'MISSING_FIELDS');
+      const approved = !!body.approved;
+      try {
+        await sentCol().doc(`timeoff-${cook}-${id}-${approved ? 'yes' : 'no'}`).create({ chefId, at: Date.now() });
+      } catch (err) {
+        if (err.code !== 6) throw err;
+        return res.status(200).json({ sent: 0, duplicate: true });
+      }
+      const all = (await subsCol().get()).docs.map(d => d.data());
+      const targets = all.filter(s => s.chefId === cook && isActiveChef(s.chefId, docs, STATIC_CHEFS));
+      const payload = timeOffPayload(id, body.from, body.to, approved, body.message);
       const results = await Promise.all(targets.map(s => send(s, payload)));
       return res.status(200).json({ sent: results.filter(Boolean).length });
     }

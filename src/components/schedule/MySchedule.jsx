@@ -11,6 +11,7 @@ import { addDays } from '../../data/shifts';
 import { shiftsOf } from '../../utils/scheduler';
 import { Tabs, WeekPicker } from './parts';
 import { Avatar, GroupHeader, GroupRow, boardGroups } from './PeopleGrid';
+import { TimeOffTab } from './TimeOff';
 import { ShiftSubmitBody } from './ShiftSubmit';
 
 const AMBER = '#F59E0B';
@@ -123,13 +124,13 @@ export default function MySchedule({ user }) {
   const [tab, setTab] = useState(() => {
     const t = sessionStorage.getItem(MY_SCHEDULE_TAB);
     sessionStorage.removeItem(MY_SCHEDULE_TAB);
-    return ['mine', 'team', 'submit'].includes(t) ? t : 'mine';
+    return ['mine', 'team', 'submit', 'timeoff'].includes(t) ? t : 'mine';
   });
   const inSchedule = !!chefId && SCHEDULE_CHEFS.some(c => c.id === chefId);
   const tabs = [
     ...(inSchedule ? [{ id: 'mine', label: 'שלי' }] : []),
     { id: 'team', label: 'כל הצוות' },
-    ...(inSchedule ? [{ id: 'submit', label: 'הגשה' }] : []),
+    ...(inSchedule ? [{ id: 'submit', label: 'הגשה' }, { id: 'timeoff', label: 'חופש' }] : []),
   ];
   const current = tabs.some(t => t.id === tab) ? tab : 'team';
   const [teamView, setTeamViewState] = useState(() => (localStorage.getItem(TEAM_VIEW) === 'week' ? 'week' : 'day'));
@@ -143,6 +144,7 @@ export default function MySchedule({ user }) {
           {current === 'mine' && <MineTab chefId={chefId} />}
           {current === 'team' && <TeamTab me={chefId} view={teamView} setView={setTeamView} />}
           {current === 'submit' && <ShiftSubmitBody user={user} />}
+          {current === 'timeoff' && <TimeOffTab chefId={chefId} />}
         </>
       )}
     </div>

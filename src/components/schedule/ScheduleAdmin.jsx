@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { SkeletonList } from '../ui';
 import { useFirestoreDoc } from '../../hooks/useFirestoreDoc';
 import { useAdminClaim } from '../../hooks/useAdminClaim';
-import { ADMIN_DOCS, PUBLIC_DOCS, defaultTemplate, nextWeekStart } from '../../data/schedule';
+import { ADMIN_DOCS, PUBLIC_DOCS, defaultTemplate, nextWeekStart, iso } from '../../data/schedule';
 import { useWeekAvailability } from '../../hooks/useWeekAvailability';
+import { useTimeOff } from '../../hooks/useTimeOff';
+import { TimeOffAdmin } from './TimeOff';
 import ScheduleBoard from './ScheduleBoard';
 import ChefProfiles from './ChefProfiles';
 import TeamManager from './TeamManager';
@@ -14,6 +16,7 @@ import { Tabs, NoAccess, WeekPicker } from './parts';
 const TABS = [
   { id: 'board',    label: 'לוח שיבוץ' },
   { id: 'submissions', label: 'הגשות' },
+  { id: 'timeoff',  label: 'חופשים' },
   { id: 'cooks',    label: 'טבחים' },
   { id: 'template', label: 'כוח אדם' },
   { id: 'team',    label: 'צוות' },
@@ -39,6 +42,10 @@ function ScheduleAdminInner() {
   const [tab, setTab] = useState('board');
   const [week, setWeek] = useState(() => nextWeekStart());
   const { availability, loaded: availabilityLoaded } = useWeekAvailability(week);
+  const { timeOff, loaded: timeOffLoaded } = useTimeOff();
+  const today = iso(new Date());
+  const waiting = Object.values(timeOff).flat().filter(r => r.status === 'pending' && r.to >= today).length;
+  const tabs = TABS.map(t => (t.id === 'timeoff' && waiting ? { ...t, label: `חופשים · ${waiting}` } : t));
   const [profiles, setProfiles, profilesState] = useFirestoreDoc(ADMIN_DOCS.profiles, {}, 'admin');
   const [template, setTemplate, templateState] = useFirestoreDoc(ADMIN_DOCS.template, defaultTemplate(), 'admin');
 
@@ -57,7 +64,7 @@ function ScheduleAdminInner() {
     <>
       {/* On a computer the week arrows sit beside the tabs, so the board fits on one screen */}
       <div className={tab === 'board' ? 'space-y-4 lg:space-y-0 lg:flex lg:items-center lg:gap-6' : NARROW}>
-        <div className={tab === 'board' ? 'lg:flex-1 lg:max-w-3xl' : ''}><Tabs tabs={TABS} value={tab} onChange={setTab} /></div>
+        <div className={tab === 'board' ? 'lg:flex-1 lg:max-w-3xl' : ''}><Tabs tabs={tabs} value={tab} onChange={setTab} /></div>
         {tab === 'board' && !denied && !loading && <div className="lg:w-[380px]"><WeekPicker week={week} setWeek={setWeek} /></div>}
       </div>
       {denied ? <NoAccess />
@@ -65,8 +72,9 @@ function ScheduleAdminInner() {
         : tab === 'cooks' ? <div className={NARROW}><ChefProfiles profiles={profiles} setProfiles={setProfiles} /></div>
         : tab === 'submissions' ? <div className={NARROW}><WeekPicker week={week} setWeek={setWeek} /><Submissions week={week} deadline={deadline} /></div>
         : tab === 'team' ? <div className={NARROW}><TeamManager /></div>
+        : tab === 'timeoff' ? <div className={NARROW}><TimeOffAdmin timeOff={timeOff} loaded={timeOffLoaded} /></div>
         : tab === 'template' ? <div className={NARROW}><StaffingTemplate template={template} setTemplate={setTemplate} /></div>
-        : <><ScheduleBoard key={week} week={week} template={template?.days ? template : defaultTemplate()} profiles={profiles || {}} availability={availability} availabilityLoaded={availabilityLoaded} /></>}
+        : <><ScheduleBoard key={week} week={week} template={template?.days ? template : defaultTemplate()} profiles={profiles || {}} availability={availability} availabilityLoaded={availabilityLoaded} timeOff={timeOff} /></>}
     </>
   );
 }

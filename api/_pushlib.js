@@ -67,6 +67,19 @@ function schedulePayload(week, update) {
   };
 }
 
+// A manager decided on a cook's time off ("2026-12-20".."2026-12-22")
+function timeOffPayload(id, from, to, approved, message) {
+  const day = d => { const [, m, dd] = String(d).split('-').map(Number); return `${dd}.${m}`; };
+  const range = from === to ? day(from) : `${day(from)} עד ${day(to)}`;
+  const note = Array.from(String(message || '').trim()).slice(0, 120).join('');
+  return {
+    title: approved ? 'החופש אושר' : 'בקשת החופש נדחתה',
+    body: note ? `${range} · ${note}` : range,
+    view: 'my_schedule',
+    tag: `timeoff-${id}`,
+  };
+}
+
 // iPhone (iOS 18.4+) opens the "navigate" address by itself when the notification is tapped.
 // Its own tap handling in a service worker is unreliable there. Other browsers get the
 // same message through public/sw.js.
@@ -91,4 +104,4 @@ function timerPayload(id, name, n) {
   };
 }
 
-module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, schedulePayload, timerPayload, pushMessage };
+module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, schedulePayload, timeOffPayload, timerPayload, pushMessage };

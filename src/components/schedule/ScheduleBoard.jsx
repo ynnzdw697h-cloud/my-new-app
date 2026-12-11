@@ -17,8 +17,10 @@ import { PeopleGrid, PeopleDay } from './PeopleGrid';
 import { publishChanges, workingCooks } from '../../utils/publishDiff';
 import { notifySchedule } from '../../utils/push';
 import { addDays } from '../../data/shifts';
+import { offDaysOf } from '../../utils/timeOff';
 
 const TOAST_MS = 5000;
+const EMPTY = {};
 const WIDE_QUERY = '(min-width: 1024px)';
 
 // Computer screen: the week is shown as one wide table instead of day cards.
@@ -41,7 +43,7 @@ const missingName = slot => `${SCHEDULE_STATION_INFO[slot.station].name.replace(
 
 // לוח שיבוץ: tap a slot, then pick a cook from the list (colored by what each cook submitted).
 // On a computer a cook can also be dragged from the top row, or from slot to slot.
-export default function ScheduleBoard({ week, template, profiles, availability, availabilityLoaded }) {
+export default function ScheduleBoard({ week, template, profiles, availability, availabilityLoaded, timeOff = EMPTY }) {
   const [draft, setDraft, draftState] = useFirestoreDoc(ADMIN_DOCS.draft(week), { assignments: {} }, 'admin');
   const [published, setPublished, publishedState] = useFirestoreDoc(PUBLIC_DOCS.published(week), null);
   // Last week as it was published, to start this one from it
@@ -74,7 +76,9 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
   const [phoneDay, setPhoneDay] = useState(() => Math.max(0, weekDays(week).indexOf(iso(new Date()))));
   const [showChecks, setShowChecks] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false); // the publish window: what changed, who gets a notification
-  const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times }), [profiles, availability, assignments, rules, times]);
+  // Approved time off this week: { chefId: Set(day) }, blocks the cook on those days
+  const offDays = useMemo(() => offDaysOf(timeOff, week), [timeOff, week]);
+  const ctx = useMemo(() => ({ profiles, availability, assignments, rules, times, offDays }), [profiles, availability, assignments, rules, times, offDays]);
   const autoCount = slots.filter(s => assignments[s.key]?.auto).length;
 
   const showToast = useCallback((text, undo) => {
@@ -188,7 +192,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
       SCHEDULE_CHEFS.filter(c => profiles[c.id]).map(c => [c.id, profiles[c.id]]),
     );
     const current = applyRules(assignments, slots, useRules, times);
-    const { assignments: next, filled, unfilled } = autoAssign({ template, assignments: current, profiles: inSchedule, availability, rules: useRules, times });
+    const { assignments: next, filled, unfilled } = autoAssign({ template, assignments: current, profiles: inSchedule, availability, rules: useRules, times, offDays });
     const missing = unfilled.filter(isRequired).length;
     const text = filled ? `שובצו ${filled} משבצות${missing ? `, ${missing} חסרות` : ''}`
       : missing ? 'לא נמצא טבח מתאים למשבצות הריקות' : 'אין משבצות ריקות';
@@ -225,7 +229,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     change(next, `${autoCount} הצעות אושרו`);
   }
   // Start from last week: the same cook in the same slot, as suggestions to approve.
-  // A cook who submitted "cannot" for that shift this week, or is no longer in the schedule, is left out
+  // A cook who submitted "cannot" for that shift this week, is on approved time off, or is no longer in the schedule, is left out
   // (one who has not submitted yet is copied: the manager sees it).
   function copyLastWeek() {
     const next = {};
@@ -233,11 +237,11 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     slots.forEach(slot => {
       const id = lastWeek?.slots?.[slot.key];
       if (!id) return;
-      if (profiles[id]?.inSchedule === false || (availability[id] && availabilityOf(id, slot, ctx) === AVAIL.NO)) { skipped += 1; return; }
+      if (profiles[id]?.inSchedule === false || offDays[id]?.has(slot.day) || (availability[id] && availabilityOf(id, slot, ctx) === AVAIL.NO)) { skipped += 1; return; }
       next[slot.key] = { chefId: id, auto: true, reason: 'כמו בשבוע הקודם' };
     });
     const n = Object.keys(next).length;
-    change(next, `הועתקו ${n} משמרות מהשבוע הקודם${skipped ? `, ${skipped} דולגו כי הטבח לא יכול` : ''}`);
+    change(next, `הועתקו ${n} משמרות מהשבוע הקודם${skipped ? `, ${skipped} דולגו כי הטבח לא יכול או בחופש` : ''}`);
   }
   function clearAll() {
     const n = Object.keys(assignments).length;
@@ -248,7 +252,7 @@ export default function ScheduleBoard({ week, template, profiles, availability, 
     change(next, `${autoCount} הצעות נמחקו`, { autoRan: false });
   }
 
-  const warnings = useMemo(() => scheduleWarnings({ template, assignments, profiles, availability, rules, times, chefName: nameOf }), [template, assignments, profiles, availability, rules, times]);
+  const warnings = useMemo(() => scheduleWarnings({ template, assignments, profiles, availability, rules, times, offDays, chefName: nameOf }), [template, assignments, profiles, availability, rules, times, offDays]);
   // Trainee slots may stay empty, so they are never counted as missing
   const empty = slots.filter(s => !assignments[s.key] && isRequired(s));
   const emptyCount = empty.length;

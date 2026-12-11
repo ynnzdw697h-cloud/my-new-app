@@ -24,6 +24,7 @@ const stationShort = station => SCHEDULE_STATION_INFO[station].name.replace('פ�
 
 // What a cook submitted for a day they are not placed on: "לא יכול", "רק בוקר", "רק ערב" (empty if open or not submitted)
 export function offLabel(id, day, ctx) {
+  if (ctx.offDays?.[id]?.has(day)) return 'בחופש';
   if (!ctx.availability[id]) return '';
   const no = shift => availabilityOf(id, { day, shift }, ctx) === AVAIL.NO;
   const m = no('morning'); const e = no('evening');

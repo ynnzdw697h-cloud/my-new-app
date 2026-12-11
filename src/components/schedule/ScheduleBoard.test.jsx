@@ -372,5 +372,15 @@ test('copy last week skips a cook who said they cannot', () => {
     availability={{ ...availability, ofek: { shifts: { '0-morning': 0 }, submittedAt: 'x' } }} availabilityLoaded />);
   fireEvent.click(screen.getByRole('button', { name: 'העתקה מהשבוע הקודם' }));
   expect(draft()['0-morning-hot-0']).toBeUndefined();
-  expect(screen.getByText('הועתקו 0 משמרות מהשבוע הקודם, 1 דולגו כי הטבח לא יכול')).toBeInTheDocument();
+  expect(screen.getByText('הועתקו 0 משמרות מהשבוע הקודם, 1 דולגו כי הטבח לא יכול או בחופש')).toBeInTheDocument();
+});
+
+test('approved time off: auto-assign skips the cook, the board says "בחופש"', () => {
+  const restore = wideScreen();
+  render(<ScheduleBoard week={WEEK} template={template} profiles={profiles} availability={availability} availabilityLoaded
+    timeOff={{ ofek: [{ id: '1', from: '2026-12-06', to: '2026-12-06', status: 'approved' }] }} />);
+  expect(screen.getAllByText('בחופש').length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+  expect(draft()['0-morning-hot-0']?.chefId).not.toBe('ofek');
+  restore();
 });

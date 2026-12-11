@@ -153,6 +153,12 @@ export async function notifySchedule(week, version, chefIds, update) {
   try { await call({ action: 'schedule', week, version, chefIds, update }); } catch (_) { /* the schedule itself is published */ }
 }
 
+// A manager decided on a cook's time off: tell the cook
+export async function notifyTimeOff(chefId, request, approved) {
+  const { id, from, to, message } = request;
+  try { await call({ action: 'timeOff', chefId, id, from, to, approved, message }); } catch (_) { /* the decision itself is saved */ }
+}
+
 // Kitchen timers: ring this phone when the app is closed or locked.
 // One request at a time, so a quick "cancel" never overtakes its "start".
 let timerQueue = Promise.resolve();

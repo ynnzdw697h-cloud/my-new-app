@@ -97,3 +97,15 @@ test('schedule: manager only, to the chosen cooks only, once per version', async
   expect((await call('a', body, { admin: '1' })).body.duplicate).toBe(true);
   expect((await call('a', { ...body, chefIds: [] }, { admin: '1' })).status).toBe(400);
 });
+
+test('time off: manager only, to that cook only', async () => {
+  await call('a', { action: 'subscribe', subscription: device('a') });
+  await call('b', { action: 'subscribe', subscription: device('b') });
+  const body = { action: 'timeOff', chefId: 'b', id: '5', from: '2026-12-20', to: '2026-12-22', approved: true, message: 'תהנה' };
+  expect((await call('a', body)).status).toBe(403);
+  expect((await call('a', body, { admin: '1' })).body).toEqual({ sent: 1 });
+  const [sub, payload] = mockSend.mock.calls[0];
+  expect(sub.endpoint).toBe(device('b').endpoint);
+  expect(JSON.parse(payload).notification).toMatchObject({ title: 'החופש אושר', body: '20.12 עד 22.12 · תהנה' });
+  expect((await call('a', body, { admin: '1' })).body.duplicate).toBe(true);
+});
