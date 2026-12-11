@@ -30,6 +30,7 @@ export const TEAM_ERRORS = {
   UNAUTHORIZED:     'צריך להתחבר מחדש.',
   FORBIDDEN:        'רק מנהל יכול לעשות את זה.',
   INVALID_CREDENTIALS: 'הקוד הנוכחי שגוי.',
+  TOO_MANY_ATTEMPTS: 'יותר מדי ניסיונות. נסה שוב בעוד כמה דקות.',
   BAD_FORMAT:       'הקוד חייב להיות 4 ספרות.',
   TOO_SIMPLE:       'הקוד פשוט מדי, כמו 1234 או 1111. בחר אחר.',
   SAME_PIN:         'זה הקוד הנוכחי שלך. בחר קוד אחר.',

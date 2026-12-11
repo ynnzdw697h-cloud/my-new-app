@@ -1,4 +1,5 @@
 const { default: Anthropic } = require('@anthropic-ai/sdk');
+const { requireAuth } = require('./_team');
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -24,6 +25,11 @@ Preserve Hebrew text exactly as it appears. Include all line items, even if pric
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
+  }
+
+  // Each scan costs money: only a signed-in user of this kitchen
+  if (!(await requireAuth(req))) {
+    return res.status(401).json({ error: 'UNAUTHORIZED' });
   }
 
   const { imageBase64 } = req.body || {};

@@ -11,7 +11,7 @@
  * Required env vars:
  *   FIREBASE_SERVICE_ACCOUNT_JSON — contents of the Firebase service account JSON file
  */
-const { admin, TENANT_ID, STATIC_CHEFS, chefsCol, loadDocs } = require('./_team');
+const { admin, TENANT_ID, STATIC_CHEFS, chefsCol, loadDocs, pinLimit } = require('./_team');
 const { hashPin, matchPin, loadEnvPins } = require('./_pinlib');
 
 module.exports = async function handler(req, res) {
@@ -25,6 +25,8 @@ module.exports = async function handler(req, res) {
   }
 
   try {
+    if (await pinLimit.blocked(req)) return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS' });
+
     // PIN-only login: the PIN identifies the user. PINs are unique —
     // if two users ever share a PIN, refuse rather than guess who it is.
     const docs    = await loadDocs();
@@ -33,6 +35,7 @@ module.exports = async function handler(req, res) {
     if (matches.length !== 1) {
       if (matches.length > 1) console.error('[Auth] Duplicate PIN');
       await new Promise(r => setTimeout(r, 400)); // slow down guessing
+      if (await pinLimit.fail(req)) return res.status(429).json({ error: 'TOO_MANY_ATTEMPTS' });
       return res.status(401).json({ error: 'INVALID_CREDENTIALS' });
     }
 
