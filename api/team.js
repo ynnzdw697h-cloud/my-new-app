@@ -10,7 +10,7 @@
  *
  * PINs are stored only as hashes in teamServer/{tenant}/chefs (no app user can read that path).
  */
-const { STATIC_CHEFS, chefsCol, loadDocs, ensureDoc, requireAuth } = require('./_team');
+const { STATIC_CHEFS, chefsCol, loadDocs, ensureDoc, requireAuth, pinLimit } = require('./_team');
 const { hashPin, matchPin, pinFormatError, generateUniquePin, newChefId, loadEnvPins } = require('./_pinlib');
 
 const STATIONS = ['hot', 'cold', 'checker'];
@@ -41,11 +41,13 @@ module.exports = async function handler(req, res) {
   try {
     // ── Actions by the chef himself, identified by his current PIN ──
     if (action === 'changePin' || action === 'keepPin') {
+      if (await pinLimit.blocked(req)) return fail(res, 429, 'TOO_MANY_ATTEMPTS');
       const docs = await loadDocs();
       const ctx = ctxOf(docs);
       const matches = matchPin(body.pin, ctx);
       if (matches.length !== 1) {
         await new Promise(r => setTimeout(r, 400));
+        if (await pinLimit.fail(req)) return fail(res, 429, 'TOO_MANY_ATTEMPTS');
         return fail(res, 401, 'INVALID_CREDENTIALS');
       }
       const id = matches[0].id;

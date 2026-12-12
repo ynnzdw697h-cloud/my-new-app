@@ -1,5 +1,6 @@
 // Shared server side for chefs: the built-in list, Firestore access, token checks.
 const admin = require('firebase-admin');
+const { pinLimiter } = require('./_ratelimit');
 
 const TENANT_ID = 'villa-acadia';
 
@@ -21,6 +22,9 @@ if (!admin.apps.length) {
 // Server-only: no Firestore rule matches this path, so no app user can read or write it.
 const chefsCol = () => admin.firestore().collection(`teamServer/${TENANT_ID}/chefs`);
 
+// Wrong-PIN counters per network address. Server-only path, like the chefs.
+const pinLimit = pinLimiter(() => admin.firestore(), `teamServer/${TENANT_ID}/pinLimits`);
+
 async function loadDocs() {
   const snap = await chefsCol().get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -40,7 +44,7 @@ async function ensureDoc(id, docs) {
   return { id, ...doc };
 }
 
-// The signed-in manager asking for a change: Authorization: Bearer <Firebase ID token>
+// The signed-in user asking (any chef of this tenant; managers have admin: true): Authorization: Bearer <Firebase ID token>
 async function requireAuth(req) {
   const h = req.headers.authorization || '';
   const m = h.match(/^Bearer (.+)$/);
@@ -53,4 +57,4 @@ async function requireAuth(req) {
   }
 }
 
-module.exports = { admin, TENANT_ID, STATIC_CHEFS, chefsCol, loadDocs, ensureDoc, requireAuth };
+module.exports = { admin, TENANT_ID, STATIC_CHEFS, chefsCol, loadDocs, ensureDoc, requireAuth, pinLimit };

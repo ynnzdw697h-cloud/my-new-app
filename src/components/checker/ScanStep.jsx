@@ -3,6 +3,7 @@ import { Camera, ImageIcon, AlertTriangle, Truck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { SUPPLIERS } from '../../data/suppliers';
 import ReviewStep from './ReviewStep';
+import { auth } from '../../firebase';
 
 function compressImage(file, maxDim = 1500, quality = 0.7) {
   return new Promise((resolve, reject) => {
@@ -54,7 +55,10 @@ export default function ScanStep({ user, onSaved, onCancel }) {
       try {
         res = await fetch('/api/ocr', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
+          },
           body: JSON.stringify({ imageBase64: image }),
         });
       } catch (networkErr) {
