@@ -103,6 +103,7 @@ export function defaultProfile() {
 export const PUBLIC_DOCS = {
   availability: (week, chefId) => `shift_avail_${week}_${chefId}`, // { chefId, name, shifts: {"0-morning": 0|1|2}, wanted, note, submittedAt }
   published:    week           => `schedule_published_${week}`,   // { week, slots: { [slotKey]: chefId }, details: { [slotKey]: { time, note } }, times: { [shiftKey]: 'HH:MM' }, dayNotes: { [dayIndex]: text }, publishedAt }
+  timeOff:      chefId         => `time_off_${chefId}`,             // { requests: [{ id, from, to, note, status: pending|approved|declined|cancelled, late, createdAt, decidedAt, decidedBy, message }] }
   settings:     'schedule_settings',                                  // { deadline: {day, hour} }, copied from the manager template so cooks can see it
 };
 // Manager only: tenantsAdmin/{tenantId}/schedule/{docId}

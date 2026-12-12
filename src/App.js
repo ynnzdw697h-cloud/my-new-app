@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import WeighingDemo from './demo/WeighingDemo';
 import FohDemo from './demo/FohDemo';
 import { motion, MotionConfig } from 'framer-motion';
-import { Utensils, Search, ArrowRight, Check, LogOut } from 'lucide-react';
+import { Utensils, Search, ArrowRight, Check, LogOut, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { signInWithCustomToken, signOut, onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { TenantProvider } from './context/TenantContext';
@@ -27,8 +27,7 @@ import CheckerHub from './components/checker/CheckerHub';
 import CheckerDetail from './components/checker/CheckerDetail';
 import GlobalSearch from './components/GlobalSearch';
 import ScheduleAdmin from './components/schedule/ScheduleAdmin';
-import ShiftSubmit from './components/schedule/ShiftSubmit';
-import TeamSchedule from './components/schedule/TeamSchedule';
+import MySchedule from './components/schedule/MySchedule';
 import ErrorBoundary from './components/ErrorBoundary';
 import AiAssistant from './components/AiAssistant';
 import { Sheet } from './components/ui/Sheet';
@@ -57,8 +56,7 @@ const PAGE_TITLES = {
   checker_hub:    'קבלת סחורה',
   checker_detail: 'בדיקת משלוח',
   schedule:       'בניית סידור',
-  team_schedule:  'סידור עבודה',
-  shift_submit:   'הגשת משמרות',
+  my_schedule:    'הסידור שלי',
   timers:         'טיימר',
 };
 
@@ -104,7 +102,7 @@ export function lastStationKey(user) { return `villa_akadia_last_station:${user}
 
 // Inner component — rendered only after login, always inside TenantProvider
 // Screens a tapped notification may open
-const NOTIFICATION_VIEWS = ['announcements', 'timers'];
+const NOTIFICATION_VIEWS = ['announcements', 'timers', 'my_schedule'];
 const viewFromUrl = () => {
   const view = new URLSearchParams(window.location.search).get('view');
   return NOTIFICATION_VIEWS.includes(view) ? view : null;
@@ -125,6 +123,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
   // Set when a recipe was opened from a checklist row, so "back" returns to that row
   const [recipeFromTask,   setRecipeFromTask]   = useState(null);
   const isTablet    = useIsTablet();
+  const [menuPref, setMenuPref] = useState(() => localStorage.getItem('sidebar.menu'));
   const prep        = usePrepState(station);
 
   // Small dots in the menu: something is waiting on that screen
@@ -324,16 +323,24 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
         {view === 'timers'         && role !== 'checker' && <Timers color={st.color} />}
         {view === 'supplier'       && <SupplierOrder />}
         {view === 'schedule'       && role === 'admin' && <ScheduleAdmin />}
-        {view === 'shift_submit'   && role !== 'checker' && <ShiftSubmit user={user} />}
-        {view === 'team_schedule'  && role !== 'checker' && <TeamSchedule user={user} />}
+        {view === 'my_schedule'    && role !== 'checker' && <MySchedule user={user} />}
         {view === 'checker_hub'    && <CheckerHub user={user} onOpenDelivery={openDelivery} />}
         {view === 'checker_detail' && <CheckerDetail deliveryId={activeDeliveryId} user={user} onBack={() => navigate('checker_hub')} />}
       </ErrorBoundary>
     </motion.div>
   );
 
+  const toggleMenu = () => {
+    const isCollapsed = menuPref === 'collapsed' || (menuPref == null && view === 'schedule');
+    const next = isCollapsed ? 'open' : 'collapsed';
+    localStorage.setItem('sidebar.menu', next);
+    setMenuPref(next);
+  };
+
   // ── Tablet layout: persistent sidebar + content canvas ──
   if (isTablet) {
+    // The menu folds to icons by choice (remembered); with no choice yet, it folds on the schedule board
+    const menuCollapsed = menuPref === 'collapsed' || (menuPref == null && view === 'schedule');
     return (
       <div className="flex overflow-hidden" style={{ background: 'var(--bg)', height: '100dvh' }} dir="rtl">
         <Sidebar
@@ -346,6 +353,7 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
           isOpen={true}
           onClose={() => {}}
           badges={badges}
+          collapsed={menuCollapsed}
         />
         <div className="flex-1 flex flex-col min-w-0" style={{ borderRight: '1px solid var(--border)' }}>
           {/* Tablet top bar — slimmer, no user chip (sidebar has it) */}
@@ -358,6 +366,10 @@ function AppShell({ user, station, role, tenantId, onLogout, onChangeStation }) 
               borderBottom: '1px solid var(--border)',
             }}
           >
+            <button type="button" onClick={toggleMenu} aria-label={menuCollapsed ? 'פתיחת התפריט' : 'הסתרת התפריט'}
+              className="w-10 h-10 -mr-2 ml-2 rounded-lg flex items-center justify-center text-text-secondary hover:bg-white/5 active:bg-white/10">
+              {menuCollapsed ? <PanelRightOpen size={20} strokeWidth={1.75} /> : <PanelRightClose size={20} strokeWidth={1.75} />}
+            </button>
             {isDashboard && <Utensils size={16} style={{ color: 'rgba(255,255,255,0.4)', marginLeft: '8px' }} strokeWidth={1.5} />}
             <span className="text-h3 text-text-primary">{PAGE_TITLES[view]}</span>
             <div className="mr-auto flex items-center gap-2"><Clock />{searchButton}{userChip}</div>

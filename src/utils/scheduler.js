@@ -76,6 +76,7 @@ export function blockReason(chefId, slot, ctx, ignoreKey = slot.key) {
   const profile = ctx.profiles[chefId];
   if (!profile || profile.inSchedule === false) return 'לא בסידור';
   if (!(profile.ratings?.[slot.station] > 0)) return 'לא עובד בפס הזה';
+  if (ctx.offDays?.[chefId]?.has(slot.day)) return 'בחופש';
   const avail = ctx.availability[chefId];
   if (!avail) return 'לא הגיש משמרות';
   if (!(avail.shifts?.[shiftKey(slot.day, slot.shift)] > 0)) return 'סימן שלא יכול';
@@ -133,9 +134,9 @@ function reasonFor(chefId, slot, ctx) {
  * Fill empty slots. Existing assignments (manual or earlier) are kept as they are.
  * Returns { assignments, filled: number, unfilled: slot[] }.
  */
-export function autoAssign({ template, assignments, profiles, availability, rules = [], times = {} }) {
+export function autoAssign({ template, assignments, profiles, availability, rules = [], times = {}, offDays = {} }) {
   const result = { ...assignments };
-  const ctx = { profiles, availability, assignments: result, rules, times };
+  const ctx = { profiles, availability, assignments: result, rules, times, offDays };
   const chefIds = Object.keys(profiles);
   let empty = allSlots(template).filter(s => !result[s.key]);
   const unfilled = [];
@@ -163,10 +164,10 @@ export function autoAssign({ template, assignments, profiles, availability, rule
 /**
  * Warnings for the current board (manual or auto). Each: { level: 'error'|'warn', text, key? }
  */
-export function scheduleWarnings({ template, assignments, profiles, availability, rules = [], times = {}, chefName = id => id }) {
+export function scheduleWarnings({ template, assignments, profiles, availability, rules = [], times = {}, offDays = {}, chefName = id => id }) {
   const out = [];
   const slots = allSlots(template);
-  const ctx = { profiles, availability, assignments, rules, times };
+  const ctx = { profiles, availability, assignments, rules, times, offDays };
   const label = (d, shift) => `יום ${DAY_LETTERS[d]} ${SCHEDULE_SHIFTS.find(s => s.id === shift).name}`;
 
   for (const slot of slots) {

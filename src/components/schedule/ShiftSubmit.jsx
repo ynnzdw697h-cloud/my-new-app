@@ -23,16 +23,21 @@ const LOOK = {
 
 // הגשת משמרות — each cook marks the shifts they can work next week.
 export default function ShiftSubmit({ user }) {
+  return <Wrap><ShiftSubmitBody user={user} /></Wrap>;
+}
+
+// The form without the page frame (also used inside "הסידור שלי")
+export function ShiftSubmitBody({ user }) {
   const chefId = useChefId(user);
   const [settings, , settingsState] = useFirestoreDoc(PUBLIC_DOCS.settings, DEFAULT_SETTINGS);
   const deadline = settings?.deadline || DEFAULT_SETTINGS.deadline;
   const week = useMemo(() => submissionWeek(new Date(), deadline), [deadline]);
 
-  if (chefId === undefined || !settingsState.loaded) return <Wrap><SkeletonList /></Wrap>;
+  if (chefId === undefined || !settingsState.loaded) return <SkeletonList />;
   if (!chefId || !SCHEDULE_CHEFS.some(c => c.id === chefId)) {
-    return <Wrap><EmptyState icon={CalendarX} title="אין לך הגשת משמרות" description="המשתמש שלך לא מופיע בסידור העבודה." /></Wrap>;
+    return <EmptyState icon={CalendarX} title="אין לך הגשת משמרות" description="המשתמש שלך לא מופיע בסידור העבודה." />;
   }
-  return <Wrap><SubmitForm key={`${week}_${chefId}`} chefId={chefId} user={user} week={week} deadline={deadline} /></Wrap>;
+  return <div className="space-y-4"><SubmitForm key={`${week}_${chefId}`} chefId={chefId} user={user} week={week} deadline={deadline} /></div>;
 }
 
 function Wrap({ children }) {

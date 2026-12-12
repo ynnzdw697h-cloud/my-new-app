@@ -54,6 +54,32 @@ function announcementPayload(id, author, text) {
   };
 }
 
+// The manager published the week ("2026-12-06"). A cook with a change gets "עודכן"; a first publish says it is out.
+// One tag per week, so a later update replaces the earlier notification on the phone.
+function schedulePayload(week, update) {
+  const [, m, d] = String(week).split('-').map(Number);
+  const date = `${d}.${m}`;
+  return {
+    title: update ? 'הסידור עודכן' : 'הסידור פורסם',
+    body: update ? `יש שינוי במשמרות שלך בשבוע של ${date}` : `המשמרות שלך לשבוע של ${date} מחכות לך`,
+    view: 'my_schedule',
+    tag: `schedule-${week}`,
+  };
+}
+
+// A manager decided on a cook's time off ("2026-12-20".."2026-12-22")
+function timeOffPayload(id, from, to, approved, message) {
+  const day = d => { const [, m, dd] = String(d).split('-').map(Number); return `${dd}.${m}`; };
+  const range = from === to ? day(from) : `${day(from)} עד ${day(to)}`;
+  const note = Array.from(String(message || '').trim()).slice(0, 120).join('');
+  return {
+    title: approved ? 'החופש אושר' : 'בקשת החופש נדחתה',
+    body: note ? `${range} · ${note}` : range,
+    view: 'my_schedule',
+    tag: `timeoff-${id}`,
+  };
+}
+
 // iPhone (iOS 18.4+) opens the "navigate" address by itself when the notification is tapped.
 // Its own tap handling in a service worker is unreliable there. Other browsers get the
 // same message through public/sw.js.
@@ -78,4 +104,4 @@ function timerPayload(id, name, n) {
   };
 }
 
-module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, timerPayload, pushMessage };
+module.exports = { validEndpoint, cleanSubscription, subId, isActiveChef, recipients, announcementPayload, schedulePayload, timeOffPayload, timerPayload, pushMessage };
